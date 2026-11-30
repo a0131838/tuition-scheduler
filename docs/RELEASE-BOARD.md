@@ -1,5 +1,13 @@
 # RELEASE BOARD
 
+## 2026-11-30-r529
+
+- Release ID: `2026-11-30-r529`
+- Deployment status: `READY`
+- The fortnightly manager form shows the opening date and Singapore time. It enables submission in place at midnight and checks the clock when a suspended tab resumes.
+- Verified the opening boundary, a foreign browser timezone, tab restore, draft contents and submitted read-only state in Chrome. Existing reflection and backend tests and the production build passed.
+- Operating notes: `docs/tasks/TASK-20261130-manager-reflection-opening.md`. Rollback code point: `b48355f4`.
+
 ## 2026-11-28-r528
 
 - Release ID: `2026-11-28-r528`

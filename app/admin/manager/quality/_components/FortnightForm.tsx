@@ -1,6 +1,7 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { checks, stages, checkLabels, actionLabels, type Content, type Review } from "@/lib/fortnightly-reflection";
+import { parseBusinessDateStart } from "@/lib/date-only";
 import { saveFortnight } from "../reflection-actions";
 
 type Props = { due: string; start: string; anchor: string; today: string; completed: string; revision: number; canConfigure: boolean; content?: Content; previous: Review[] };
@@ -11,6 +12,36 @@ export default function FortnightForm({due,start,anchor,today,completed,revision
   const [selected,setSelected] = useState<Record<string,string>>(Object.fromEntries(checks.map(([key]) => [key,content?.checks[key]?.status || ""])));
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState("");
+  const [periodOpen, setPeriodOpen] = useState(today >= start);
+
+  useEffect(() => {
+    if (completed || today >= start) {
+      setPeriodOpen(true);
+      return;
+    }
+    const opensAt = parseBusinessDateStart(start)!.getTime();
+    let timer: number;
+    function syncOpening() {
+      window.clearTimeout(timer);
+      const remaining = opensAt - Date.now();
+      setPeriodOpen(remaining <= 0);
+      if (remaining > 0) {
+        // Very distant anchors can exceed the browser's maximum timer delay.
+        timer = window.setTimeout(syncOpening, Math.min(remaining, 86_400_000));
+      }
+    }
+    syncOpening();
+    document.addEventListener("visibilitychange", syncOpening);
+    window.addEventListener("focus", syncOpening);
+    window.addEventListener("pageshow", syncOpening);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", syncOpening);
+      window.removeEventListener("focus", syncOpening);
+      window.removeEventListener("pageshow", syncOpening);
+    };
+  }, [start, today, completed]);
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const button = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
@@ -49,6 +80,12 @@ export default function FortnightForm({due,start,anchor,today,completed,revision
       <form onSubmit={save}><input type="hidden" name="anchor" value={anchor}/><label>First due date (SGT) / 首次截止日（新加坡时间）<input required name="firstDue" type="date" min={today} defaultValue={anchor}/></label><button disabled={busy} value="configure">Save schedule / 保存周期</button></form>
     </details>}
     <p><strong>Reflection period / 复盘周期</strong> {start} – {due}<br/>Due / 截止日 {due} · Asia/Singapore<br/>Date completed / 填写日期 {completed || "—"}</p>
+    {!completed && <p id="reflection-opening" role="status" style={{padding: 10, background: "#eff6ff"}}>
+      {periodOpen
+        ? "Open for submission / 本期已开放提交"
+        : <>You can save a draft now. Submission opens automatically on <strong>{start} at 00:00 Singapore time</strong>.<br/>
+            现在可以保存草稿。提交将于<strong>新加坡时间 {start} 00:00</strong> 自动开放。</>}
+    </p>}
     <form onSubmit={save}>
       <input type="hidden" name="anchor" value={anchor}/><input type="hidden" name="revision" value={revision}/><input type="hidden" name="due" value={due}/>
       <fieldset disabled={!!completed || busy}>
@@ -73,7 +110,7 @@ export default function FortnightForm({due,start,anchor,today,completed,revision
             <label>Status / 状态<select name={"reviewStatus"+a.id} defaultValue={a.status}>{options(actionLabels)}</select></label>
             <label>Review note / 跟进备注<textarea rows={2} name={"reviewNote"+a.id} maxLength={1000} defaultValue={a.note}/></label></div>)}
         </div>
-        {!completed && <div><button value="draft">Save draft / 保存草稿</button>{" "}<button value="submit" disabled={today<start}>Submit reflection / 提交复盘</button>{today<start && <p><small>Submission opens / 开放提交 {start}</small></p>}</div>}
+        {!completed && <div><button value="draft">Save draft / 保存草稿</button>{" "}<button value="submit" disabled={!periodOpen} aria-describedby="reflection-opening">Submit reflection / 提交复盘</button>{!periodOpen && <p><small>Opens / 开放提交 {start} 00:00 (SGT / 新加坡时间)</small></p>}</div>}
       </fieldset>
       <div role="status" aria-live="polite">{message}</div>
     </form>
