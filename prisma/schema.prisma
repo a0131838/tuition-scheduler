@@ -4134,3 +4134,30 @@ model ManagerFortnightReflection {
 
   @@id([managerId, dueDate])
 }
+
+model TutorContract {
+  id           String   @id @default(uuid())
+  teacherId    String
+  tutorUserId  String
+  status       String   @default("DRAFT")
+  revision     Int      @default(0)
+  draft        Json
+  snapshot     Json?
+  snapshotHash String?
+  signerUserId String?
+  tutorSignedAt DateTime?
+  tutorSignedName String?
+  companySignedAt DateTime?
+  companySignedName String?
+  effectiveDate String?
+  expiryDate   String?
+  finalPdf     Bytes?
+  pdfHash      String?
+  events       Json
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([tutorUserId, status])
+  @@index([teacherId, createdAt])
+  @@index([status, updatedAt])
+}

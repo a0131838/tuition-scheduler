@@ -1,5 +1,14 @@
 # RELEASE BOARD
 
+## 2026-12-02-r530
+
+- Release ID: `2026-12-02-r530`
+- Status: READY for the one-tutor HR pilot. HR chooses and publishes the first agreement.
+- Adds the HR contractor renewal desk, individual subject/rate appendix, teacher-first and company-last signing, mobile browser QR handoff and final PDF archive.
+- Effective upon the last signature, with the Singapore signature date and its first anniversary recorded. One additive migration creates the TutorContract table.
+- Integrated on r529. Verification: clean migration replay, isolated sequential signature lifecycle and PDF, existing backend tests, reflection regressions, browser workflow and full Next build.
+- Operating notes: `docs/tasks/TASK-20261125-tutor-contractor-signing.md`. Previous production commit: `da5656f4`.
+
 ## 2026-11-30-r529
 
 - Release ID: `2026-11-30-r529`

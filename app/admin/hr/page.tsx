@@ -139,6 +139,7 @@ export default async function HrDashboardPage({ searchParams }: { searchParams?:
       <h1 style={{ margin: "6px 0" }}>Employee lifecycle, leave and payroll / 员工全周期、假期与工资单</h1>
       <p style={{ color: "#475569", margin: 0 }}>Jasmine is the leave and director approval owner. HR files are private and finance cannot access employee files.</p>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14 }}>
+        <Link href="/admin/hr/tutor-contracts" style={buttonStyle}>Tutor contracts / 导师续签</Link>
         <Link href="/admin/hr/leave" style={buttonStyle}>Leave approvals / 假期审批</Link>
         <Link href="/admin/hr/payslips" style={{ ...buttonStyle, background: "#fff", color: "#1d4ed8" }}>Payslips / 工资单</Link>
         <Link href="/staff/hr" style={{ ...buttonStyle, background: "#fff", color: "#1d4ed8" }}>My HR / 我的 HR</Link>

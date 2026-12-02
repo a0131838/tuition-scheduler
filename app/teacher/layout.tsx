@@ -54,6 +54,7 @@ export default async function TeacherLayout({ children }: { children: React.Reac
       items: [
         ...(hrManager ? [{ href: "/admin/hr", label: t(lang, "HR workspace", "人事工作台") }] : []),
         ...(employeeProfile ? [{ href: "/staff/hr", label: t(lang, "My HR & Leave", "我的 HR 与请假") }] : []),
+        { href: "/teacher/contracts", label: t(lang, "My Contracts", "我的合同") },
         { href: "/teacher/payroll", label: t(lang, "My Payroll", "我的工资单") },
         { href: "/teacher/expense-claims", label: t(lang, "My Expense Claims", "我的报销") },
         { href: "/teacher/payment-details", label: t(lang, "Payment Details", "收款资料") },
