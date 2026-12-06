@@ -80,6 +80,13 @@ export default function StudentEditClient({
   const router = useRouter();
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const [form, setForm] = useState(initial);
+  const [savedForm,setSavedForm] = useState(initial);
+  useEffect(()=>{
+    if(JSON.stringify(form)===JSON.stringify(savedForm)) return;
+    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=""};
+    window.addEventListener("beforeunload",warn);
+    return ()=>window.removeEventListener("beforeunload",warn);
+  },[form,savedForm]);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
 
@@ -104,6 +111,7 @@ export default function StudentEditClient({
       setErr(String(data?.message ?? "Save failed"));
       return;
     }
+    setSavedForm(form);
     setMsg("OK");
     restoreStudentDetailHashAfterRefresh(returnHash);
     router.refresh();

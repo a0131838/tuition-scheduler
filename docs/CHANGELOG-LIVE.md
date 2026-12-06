@@ -1,5 +1,12 @@
 # CHANGELOG LIVE
 
+## 2026-12-06-r533
+
+- Release ID: `2026-12-06-r533`
+- Split student detail into five sections with calendar/list filters, lesson drawer, quick scheduling preview and a classic view. Ticket execution retains its existing workflow.
+- Verification: production build, 185 backend tests, 60 scheduling checks, isolated PostgreSQL integration and Chrome workflow checks.
+- No schema or scheduling API changes. Fallback and test notes in `docs/tasks/TASK-20261206-student-workspace.md`. Previous production commit: `e6d4b32c`.
+
 ## 2026-12-06-r532
 
 - Release ID: `2026-12-06-r532`

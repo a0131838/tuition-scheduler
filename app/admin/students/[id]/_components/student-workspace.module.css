@@ -1,0 +1,434 @@
+.workspace {
+  --ink: #182f39;
+  --green: #09695d;
+  --line: #dce5e6;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+  min-width: 0;
+}
+.workspace a {
+  color: var(--green);
+  text-decoration: none;
+}
+.workspace a:hover {
+  text-decoration: underline;
+}
+.header {
+  position: sticky;
+  top: -24px;
+  background: white;
+  z-index: 12;
+  padding: 14px 0 0;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 18px;
+}
+.row,
+.toolbar,
+.filters,
+.identity,
+.tabs,
+.links {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.toolbar,
+.identity {
+  justify-content: space-between;
+}
+.identity h1 {
+  font-size: 23px;
+  letter-spacing: -0.4px;
+  line-height: 1.3;
+  margin: 0;
+}
+.identity small,
+.filters span,
+.back {
+  font-size: 13px;
+  color: #546b78;
+}
+.back {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.tabs {
+  gap: 24px;
+  flex-wrap: nowrap;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.tabs a {
+  white-space: nowrap;
+  color: #526570;
+  font-weight: 600;
+  padding: 13px 0 10px;
+  border-bottom: 3px solid transparent;
+}
+.tabs a[aria-current] {
+  color: var(--green);
+  border-color: var(--green);
+}
+.summary {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+  margin: 12px 0 3px;
+}
+.summary a {
+  color: #516670;
+  font-size: 13px;
+}
+.summary b {
+  color: var(--ink);
+  margin-left: 8px;
+}
+.summary a[data-warn="true"] b {
+  color: #a34913;
+}
+.primary > div {
+  margin: 0 !important;
+}
+.primary > div > button,
+.workspace a.primary {
+  background: var(--green);
+  color: white;
+  padding: 10px 16px;
+  border: none;
+  border-radius: 8px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.toolbar strong {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.toolbar a,
+.toolbar button,
+.filters select,
+.filters button,
+.links a,
+.actions > a,
+.actions > button,
+.actions > div > button {
+  font: inherit;
+  color: var(--ink);
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: white;
+  cursor: pointer;
+  line-height: 1.4;
+  max-width: 100%;
+}
+.toolbar button[aria-pressed="true"],
+.toolbar button:hover,
+.toolbar a:hover,
+.actions > a:hover,
+.links a:hover {
+  color: var(--green);
+  background: #e7f5f0;
+  border-color: #a7d3c8;
+  text-decoration: none;
+}
+.filters {
+  margin: 14px 0;
+  font-size: 13px;
+}
+.filters select {
+  background: #f7f9fa;
+}
+.scroll {
+  overflow: auto;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  min-width: 790px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.week,
+.cell {
+  border-right: 1px solid var(--line);
+  padding: 7px;
+  min-width: 0;
+}
+.week {
+  background: #f4f7f7;
+  font-weight: 600;
+  color: #526670;
+  text-align: center;
+  font-size: 13px;
+}
+.cell {
+  border-top: 1px solid var(--line);
+  min-height: 108px;
+  box-sizing: border-box;
+}
+.grid > :nth-child(7n) {
+  border-right: 0;
+}
+.cell[data-out="true"] {
+  background: #f9fbfb;
+  color: #98a8ab;
+}
+.cell[data-today="true"] {
+  background: #f0faf7;
+}
+.cell > a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink);
+  padding: 0 2px;
+}
+.cell > a span {
+  color: #75928f;
+}
+.cell > a:hover {
+  color: var(--green);
+  text-decoration: none;
+  background: #e1f2ed;
+}
+.cell[data-today="true"] b {
+  background: var(--green);
+  color: white;
+  border-radius: 20px;
+  min-width: 23px;
+  text-align: center;
+}
+.workspace .event {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  width: 100%;
+  border: none;
+  border-left: 3px solid #417dc1;
+  background: #edf4fd;
+  color: #204f81;
+  border-radius: 5px;
+  padding: 7px;
+  margin-top: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+}
+.event > * {
+  min-width: 0;
+}
+.event b {
+  font-variant-numeric: tabular-nums;
+}
+.event small {
+  font-size: 11px;
+  font-weight: 600;
+}
+.event:hover {
+  outline: 1px solid currentColor;
+}
+.event[data-state="done"],
+.event[data-state="late"] {
+  background: #e9f6f0;
+  color: #14654e;
+  border-color: #369978;
+}
+.event[data-state="cancelled"] {
+  background: #f0f2f4;
+  color: #606b73;
+  border-color: #99a3ab;
+}
+.event[data-state="cancelled"] b {
+  text-decoration: line-through;
+}
+.event[data-state="pending"],
+.event[data-state="absent"] {
+  background: #fff4df;
+  color: #925016;
+  border-color: #dda143;
+}
+.event[data-state="appointment"] {
+  background: #f1edfc;
+  color: #634491;
+  border-color: #8565bd;
+}
+.list .event {
+  grid-template-columns: 0.65fr 1fr 1.4fr 1fr 1.6fr 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  font-size: 14px;
+}
+.drawer,
+.export {
+  color: var(--ink);
+  border: 0;
+  padding: 24px;
+  border-radius: 12px;
+  max-width: 94vw;
+  box-sizing: border-box;
+}
+.drawer {
+  margin: 0 0 0 auto;
+  width: 440px;
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+  overflow: auto;
+}
+.drawer::backdrop,
+.export::backdrop {
+  background: #13293855;
+}
+.drawer dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0;
+}
+.drawer dt {
+  color: #576f77;
+}
+.drawer dd {
+  text-align: right;
+  margin: 0;
+  font-weight: 600;
+}
+.actions,
+.stack {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.actions {
+  margin-top: 20px;
+}
+.actions > a,
+.actions > button {
+  text-align: center;
+}
+.workspace :global(.student-quick-schedule-dialog) {
+  width: 640px;
+  box-sizing: border-box;
+  color: var(--ink);
+  padding: 24px !important;
+  border-radius: 14px !important;
+}
+.workspace :global(.student-quick-schedule-dialog)::backdrop {
+  background: #13293855;
+}
+.workspace :global(.student-quick-schedule-dialog) form > label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.workspace :global(.student-quick-schedule-dialog) select {
+  max-width: 100%;
+  min-width: 0 !important;
+  width: min(320px, 100%);
+  padding: 7px;
+}
+.workspace :global(.student-quick-schedule-dialog) input {
+  padding: 6px;
+  box-sizing: border-box;
+}
+@media (max-width: 900px) {
+  .tabs {
+    gap: 16px;
+  }
+  .summary {
+    gap: 8px 16px;
+  }
+  .list .event {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+  .header {
+    position: static;
+    padding-top: 4px;
+  }
+  .identity h1 {
+    font-size: 20px;
+  }
+  .toolbar,
+  .row,
+  .filters {
+    gap: 6px;
+  }
+  .filters select {
+    max-width: 48%;
+  }
+}
+.workspace .back a,
+.workspace .summary a,
+.workspace .tabs a,
+.workspace .cell > a {
+  background: transparent !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  text-align: left !important;
+  color: var(--green) !important;
+}
+.workspace .summary a,
+.workspace .tabs a {
+  color: #526570 !important;
+}
+.workspace .tabs a {
+  padding: 12px 0 9px !important;
+  border-bottom: 3px solid transparent !important;
+}
+.workspace .tabs a[aria-current] {
+  color: var(--green) !important;
+  border-bottom-color: var(--green) !important;
+}
+.workspace .cell > a {
+  display: flex !important;
+  justify-content: space-between !important;
+  color: var(--ink) !important;
+  min-height: 24px !important;
+}
+.workspace .cell > a:hover {
+  background: #e1f2ed !important;
+}
+.workspace [id] {
+  scroll-margin-top: 168px;
+}
+.workspace :global(.student-quick-schedule-dialog) form > div:last-child {
+  position: sticky;
+  bottom: -24px;
+  z-index: 2;
+  background: white;
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.workspace
+  :global(.student-quick-schedule-dialog)
+  form
+  > div:last-child
+  button:last-child {
+  background: var(--green);
+  color: white;
+  padding: 9px 14px;
+  border: 0;
+  border-radius: 7px;
+}
+.workspace
+  :global(.student-quick-schedule-dialog)
+  form
+  > div:last-child
+  button:disabled {
+  opacity: 0.5;
+}

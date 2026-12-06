@@ -119,7 +119,11 @@ export default function QuickScheduleModal({
   ticketExecutionContext,
   transferSourceSessionId,
   studentName,
+  workspaceLang,
+  familiarTeachers,
 }: {
+  workspaceLang?: "ZH" | "EN" | "BILINGUAL";
+  familiarTeachers?: string[];
   studentId: string;
   month: string;
   quickSubjectId: string;
@@ -146,9 +150,17 @@ export default function QuickScheduleModal({
   transferSourceSessionId?: string;
   studentName?: string;
 }) {
+  const tr = (en:string, zh:string) => workspaceLang === "EN" ? en : workspaceLang === "ZH" ? zh : zh+" / "+en;
+  const [showUnavailable,setShowUnavailable] = useState(false);
+
+  const [previewKey,setPreviewKey] = useState("");
+  const dirty = useRef(false);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const repeatParam = Number(searchParams.get("quickWeeks"));
+  const initialRepeat = Boolean(workspaceLang && !transferSourceSessionId && !ticketExecutionContext && Number.isInteger(repeatParam) && repeatParam >= 1 && repeatParam <= 16);
+  const [recurring, setRecurring] = useState(initialRepeat);
   const [isFinding, startFinding] = useTransition();
   const [isScheduling, setIsScheduling] = useState(false);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -170,21 +182,29 @@ export default function QuickScheduleModal({
   const [startAt, setStartAt] = useState(quickStartAt || "");
   const [durationMin, setDurationMin] = useState(String(quickDurationMin || 60));
   const [mode, setMode] = useState<"create" | "reschedule">(quickMode === "reschedule" ? "reschedule" : "create");
-  const [repeatWeeks, setRepeatWeeks] = useState("1");
-  const [onConflict, setOnConflict] = useState<"reject" | "skip">("reject");
+  const [repeatWeeks, setRepeatWeeks] = useState(initialRepeat ? String(repeatParam) : "1");
+  const [onConflict, setOnConflict] = useState<"reject" | "skip">(initialRepeat && searchParams.get("quickConflict")==="skip" ? "skip" : "reject");
   const [previewRows, setPreviewRows] = useState<Array<{ index: number; startAt: string; endAt: string; ok: boolean; reason?: string }>>([]);
+  const [dialogOpen,setDialogOpen] = useState(Boolean(openOnLoad));
+  const staleTarget = Boolean(workspaceLang && quickSessionId && !sessionOptions.some(s=>s.id===quickSessionId));
   const [selectedSessionId, setSelectedSessionId] = useState(
     quickSessionId && sessionOptions.some((item) => item.id === quickSessionId)
       ? quickSessionId
-      : sessionOptions[0]?.id ?? ""
+      : staleTarget ? "" : sessionOptions[0]?.id ?? ""
   );
   const [rescheduleScope, setRescheduleScope] = useState<"single" | "future">("single");
+  const slotKey = JSON.stringify([subjectId,levelId,campusId,roomId,startAt,durationMin,repeatWeeks,onConflict]);
+  const matchesSearch = subjectId===quickSubjectId && levelId===quickLevelId && campusId===quickCampusId && roomId===quickRoomId && startAt===quickStartAt && Number(durationMin)===quickDurationMin;
+  const finish = startAt && Number(durationMin)>0 ? new Date(new Date(startAt).getTime()+Number(durationMin)*60000) : null;
   const baseHref = useMemo(() => {
     const params = new URLSearchParams();
     if (month) params.set("month", month);
+    if (workspaceLang) params.set("focus","calendar-tools");
+    if (searchParams.get("layout")==="classic") params.set("layout","classic");
+    for (const key of ["source","studentsBack"]) if(searchParams.get(key)) params.set(key,searchParams.get(key)!);
     const q = params.toString();
     return `${q ? `/admin/students/${studentId}?${q}` : `/admin/students/${studentId}`}${sectionHash}`;
-  }, [studentId, month, sectionHash]);
+  }, [studentId, month, sectionHash, workspaceLang, searchParams]);
   const resetFormState = () => {
     const firstCourseId = courses[0]?.id ?? "";
     const firstSubjectId = subjects.find((s) => !firstCourseId || s.courseId === firstCourseId)?.id ?? "";
@@ -195,6 +215,10 @@ export default function QuickScheduleModal({
     setRoomId("");
     setStartAt("");
     setDurationMin("60");
+    setRecurring(false);
+    setShowUnavailable(false);
+    setPreviewKey("");
+    dirty.current=false;
     setRepeatWeeks("1");
     setOnConflict("reject");
     setPreviewRows([]);
@@ -203,6 +227,7 @@ export default function QuickScheduleModal({
     setRescheduleScope("single");
   };
   const closeAndClear = () => {
+    if (isScheduling || (workspaceLang && dirty.current && !confirm(tr("Discard this draft?", "放弃尚未保存的排课内容？")))) return;
     dialogRef.current?.close();
     if (ticketExecutionContext?.returnHref) {
       router.push(ticketExecutionContext.returnHref);
@@ -275,7 +300,7 @@ export default function QuickScheduleModal({
         }
         const params = new URLSearchParams(searchParams?.toString() ?? "");
         params.delete("err");
-        params.delete("quickOpen");
+        for (const key of ["quickOpen", "quickWeeks", "quickConflict", "quickMode", "ticketSessionId"]) params.delete(key);
         params.delete("quickTeacherId");
         params.delete("quickCourseId");
         params.delete("quickSubjectId");
@@ -287,6 +312,7 @@ export default function QuickScheduleModal({
         params.delete("transferSourceSessionId");
         params.set("msg", "Scheduled");
         const target = `${params.toString() ? `${pathname}?${params.toString()}` : pathname}${sectionHash}`;
+        if (workspaceLang) { window.location.replace(target); return; }
         router.replace(target, { scroll: false });
         restoreStudentDetailHashAfterRefresh(sectionHash);
         router.refresh();
@@ -332,6 +358,7 @@ export default function QuickScheduleModal({
           setScheduleErr(String(data?.message ?? `Preview failed (HTTP ${res.status})`));
           return;
         }
+        setPreviewKey(teacherId+slotKey);
         setPreviewRows(Array.isArray(data?.rows) ? data.rows : []);
         setScheduleMsg("");
       } catch {
@@ -343,7 +370,7 @@ export default function QuickScheduleModal({
   }
 
   async function rescheduleSession() {
-    if (!selectedSessionId || !startAt || !durationMin) return;
+    if (staleTarget || !selectedSessionId || !startAt || !durationMin) return;
     const selected = sessionOptions.find((x) => x.id === selectedSessionId);
     if (!selected) return;
     setScheduleErr("");
@@ -380,8 +407,11 @@ export default function QuickScheduleModal({
         return;
       }
       const params = new URLSearchParams(searchParams?.toString() ?? "");
+      for (const key of ["quickOpen","quickWeeks","quickConflict","quickMode","ticketSessionId","quickStartAt","quickDurationMin"]) params.delete(key);
+      if(workspaceLang) params.set("focus","calendar-tools");
       params.set("msg", "Rescheduled");
       const target = `${params.toString() ? `${pathname}?${params.toString()}` : pathname}${sectionHash}`;
+      if (workspaceLang) { window.location.replace(target); return; }
       router.replace(target, { scroll: false });
       restoreStudentDetailHashAfterRefresh(sectionHash);
       router.refresh();
@@ -416,6 +446,10 @@ export default function QuickScheduleModal({
   }, [rooms, campusId]);
   const orderedCandidates = useMemo(() => {
     if (transferSourceSessionId) return candidates.filter((c) => c.id === quickTeacherId);
+    if (workspaceLang) {
+      const priority = (id:string) => id===quickTeacherId ? 2 : familiarTeachers?.includes(id) ? 1 : 0;
+      return [...candidates].sort((a,b)=>Number(b.ok)-Number(a.ok)||priority(b.id)-priority(a.id)||a.name.localeCompare(b.name));
+    }
     if (!quickTeacherId) return candidates;
     return [...candidates].sort((a, b) => {
       const aPriority = a.id === quickTeacherId ? 0 : 1;
@@ -424,25 +458,31 @@ export default function QuickScheduleModal({
       if (a.ok !== b.ok) return a.ok ? -1 : 1;
       return a.name.localeCompare(b.name);
     });
-  }, [candidates, quickTeacherId, transferSourceSessionId]);
+  }, [candidates, quickTeacherId, transferSourceSessionId, workspaceLang, familiarTeachers]);
 
   useEffect(() => {
     if (openOnLoad) {
+      setDialogOpen(true);
       dialogRef.current?.showModal();
     }
   }, [openOnLoad]);
 
+  useEffect(() => {
+    setPreviewRows([]);
+    setPreviewKey("");
+    setScheduleErr("");
+  }, [slotKey,mode]);
   useEffect(() => { setCancelledSessionId(""); }, [subjectId, levelId, campusId, roomId, startAt, durationMin, mode]);
 
   useEffect(() => {
-    if (sessionOptions.length === 0) {
+    if (sessionOptions.length === 0 || staleTarget) {
       setSelectedSessionId("");
       return;
     }
     if (!sessionOptions.some((s) => s.id === selectedSessionId)) {
       setSelectedSessionId(sessionOptions[0]!.id);
     }
-  }, [sessionOptions, selectedSessionId]);
+  }, [sessionOptions, selectedSessionId, staleTarget]);
 
   useEffect(() => {
     setMode(quickMode === "reschedule" ? "reschedule" : "create");
@@ -502,7 +542,9 @@ export default function QuickScheduleModal({
     if (roomId) params.set("quickRoomId", roomId);
     if (startAt) params.set("quickStartAt", startAt);
     if (durationMin) params.set("quickDurationMin", durationMin);
-    if (quickMode) params.set("quickMode", quickMode);
+    if (workspaceLang) params.set("focus","calendar-tools");
+    for(const key of ["layout","source","studentsBack"]) if(searchParams.get(key)) params.set(key,searchParams.get(key)!);
+    params.set("quickMode", mode);
     if (quickSessionId) params.set("ticketSessionId", quickSessionId);
     if (ticketExecutionContext) {
       params.set("ticketId", ticketExecutionContext.ticketId);
@@ -511,7 +553,17 @@ export default function QuickScheduleModal({
       if (ticketExecutionContext.sourceSessionId) params.set("ticketSessionId", ticketExecutionContext.sourceSessionId);
       params.set("ticketReturn", ticketExecutionContext.returnHref);
     }
-    const target = `/admin/students/${studentId}?${params.toString()}`;
+    if (workspaceLang && recurring && !transferSourceSessionId) {
+      params.set("quickWeeks", repeatWeeks);
+      params.set("quickConflict", onConflict);
+    }
+    const target = `/admin/students/${encodeURIComponent(studentId)}?${params.toString()}`;
+    if (workspaceLang) {
+      // Resolve the complete search and its form state in a single page request.
+      if (window.location.search === "?" + params.toString()) window.location.reload();
+      else window.location.replace(target + sectionHash);
+      return;
+    }
     startFinding(() => {
       router.replace(target, { scroll: false });
       restoreStudentDetailHashAfterRefresh(sectionHash);
@@ -521,14 +573,16 @@ export default function QuickScheduleModal({
 
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-      <button type="button" onClick={() => dialogRef.current?.showModal()}>
+      <button type="button" onClick={() => { setDialogOpen(true); dialogRef.current?.showModal(); }}>
         {labels.open}
       </button>
       <dialog
         ref={dialogRef}
         className="student-quick-schedule-dialog"
         style={{ padding: 16, borderRadius: 8, border: "1px solid #ddd", maxWidth: "calc(100vw - 32px)", maxHeight: "90vh", overflow: "auto" }}
+        onCancel={event=>{ event.preventDefault(); closeAndClear(); }}
         onClose={() => {
+          setDialogOpen(false);
           setScheduleErr("");
           setScheduleMsg("");
           setFormWarn("");
@@ -545,7 +599,7 @@ export default function QuickScheduleModal({
         `}</style>
         <h3 style={{ marginTop: 0 }}>{labels.title}</h3>
         {studentName ? <p style={{ fontWeight: 700 }}>{studentName}{transferSourceSessionId ? " · Transfer / 接课" : ""}</p> : null}
-        <form onSubmit={submitFind} style={{ display: "grid", gap: 10 }}>
+        <form onChange={()=>{dirty.current=true}} onSubmit={event=>{if(mode==="reschedule"){event.preventDefault();return} submitFind(event)}} style={{ display: "grid", gap: 10 }}>
           <label>
             {labels.mode}:
             <select
@@ -604,7 +658,7 @@ export default function QuickScheduleModal({
                     ))}
                 </select>
               </label>
-              <label>
+              {(!workspaceLang || levelOptions.length>0) && <label>
                 {labels.level}:
                 <select
                   name="quickLevelId"
@@ -619,8 +673,8 @@ export default function QuickScheduleModal({
                     </option>
                   ))}
                 </select>
-              </label>
-              {selectedCourseId ? (
+              </label>}
+              {selectedCourseId && (dialogOpen || !workspaceLang) ? (
                 <StudentPackageBalanceCard
                   studentId={studentId}
                   courseId={selectedCourseId}
@@ -652,7 +706,7 @@ export default function QuickScheduleModal({
                   ))}
                 </select>
               </label>
-              <label>
+              {(!workspaceLang || (campusId && (roomRequired || roomOptions.length>0 || roomId))) && <label>
                 {labels.room}:
                 <select
                   name="quickRoomId"
@@ -670,13 +724,13 @@ export default function QuickScheduleModal({
                     </option>
                   ))}
                 </select>
-              </label>
+              </label>}
             </>
           ) : (
             <label>
               {labels.targetSession}:
-              <select value={selectedSessionId} onChange={(e) => setSelectedSessionId(e.target.value)} style={{ marginLeft: 6, minWidth: 420 }}>
-                {sessionOptions.length === 0 ? (
+              <select disabled={staleTarget} value={selectedSessionId} onChange={(e) => setSelectedSessionId(e.target.value)} style={{ marginLeft: 6, minWidth: 420 }}>
+                {staleTarget ? <option value="">{tr("Lesson unavailable, reopen calendar","此课已不可改期，请返回课表")}</option> : sessionOptions.length === 0 ? (
                   <option value="">-</option>
                 ) : (
                   sessionOptions.map((s) => (
@@ -708,8 +762,14 @@ export default function QuickScheduleModal({
               style={{ marginLeft: 6, width: 120 }}
             />
           </label>
+          {workspaceLang && <div style={{display:"flex",alignItems:"center",flexWrap:"wrap",gap:8}}>
+            {[60,90,120].map(value=><button type="button" key={value} aria-pressed={Number(durationMin)===value} onClick={()=>{dirty.current=true;setDurationMin(String(value))}}>{value} {tr("min","分")}</button>)}
+            {finish && Number.isFinite(+finish) && <strong>{tr("Ends","结束")} {formatBusinessDateTime(finish)}</strong>}
+            {Number(durationMin)<30 && <span style={{color:"#a04b0b"}}>{tr("Check short duration","请确认短课时长")}</span>}
+          </div>}
+          {workspaceLang && mode==="create" && !transferSourceSessionId && <label><span><input type="checkbox" checked={recurring} onChange={e=>{setRecurring(e.target.checked);setRepeatWeeks("1");setOnConflict("reject")}}/> {tr("Repeat weekly","连续排课")}</span></label>}
           {mode === "create" ? (
-            <>
+            (!workspaceLang || recurring) && <>
               <label>
                 {labels.repeatWeeks}:
                 <input type="number" min={1} max={16} value={repeatWeeks} disabled={Boolean(transferSourceSessionId)} onChange={(e) => setRepeatWeeks(e.target.value)} style={{ marginLeft: 6, width: 120 }} />
@@ -745,7 +805,7 @@ export default function QuickScheduleModal({
                 {isFinding ? `${labels.find}...` : labels.find}
               </button>
             ) : (
-              <button type="button" disabled={isScheduling || !selectedSessionId || !startAt} onClick={rescheduleSession}>
+              <button type="button" disabled={isScheduling || staleTarget || !selectedSessionId || !startAt} onClick={rescheduleSession}>
                 {isScheduling ? `${labels.modeReschedule}...` : labels.modeReschedule}
               </button>
             )}
@@ -767,8 +827,8 @@ export default function QuickScheduleModal({
               setCancelledSessionId("");
               dialogRef.current?.close();
               const restoredParams = new URLSearchParams({ month, focus: "calendar-tools", msg: "Lesson restored / 已恢复原课" });
-              router.replace(`/admin/students/${studentId}?${restoredParams}#calendar-tools`);
-              router.refresh();
+              if (searchParams.get("layout")==="classic") restoredParams.set("layout","classic");
+              window.location.replace(`/admin/students/${encodeURIComponent(studentId)}?${restoredParams}#calendar-tools`);
             } catch { setScheduleErr("Restore failed / 恢复失败"); }
             finally { setIsScheduling(false); }
           }}>Restore original lesson / 恢复原课</button> : null}
@@ -778,7 +838,7 @@ export default function QuickScheduleModal({
 
           {mode === "create" && previewRows.length > 0 ? (
             <div style={{ marginBottom: 10 }}>
-              <div style={{ fontWeight: 700, marginBottom: 6 }}>{labels.previewTitle}</div>
+              <div style={{ fontWeight: 700, marginBottom: 6 }}>{labels.previewTitle} · {orderedCandidates.find(c=>previewKey===c.id+slotKey)?.name}</div>
               <table cellPadding={8} style={{ borderCollapse: "collapse", width: "100%" }}>
                 <thead>
                   <tr style={{ background: "#f5f5f5" }}>
@@ -800,8 +860,9 @@ export default function QuickScheduleModal({
             </div>
           ) : null}
 
-          {mode === "create" && subjectId && campusId && (roomId || !roomRequired) && startAt ? (
-            candidates.length === 0 ? (
+          {workspaceLang && matchesSearch && mode==="create" && orderedCandidates.some(c=>!c.ok) && <button type="button" onClick={()=>setShowUnavailable(!showUnavailable)}>{showUnavailable?tr("Hide unavailable","收起不可用老师"):tr("Show unavailable","查看不可用老师")} ({orderedCandidates.filter(c=>!c.ok).length})</button>}
+          {mode === "create" && subjectId && campusId && (roomId || !roomRequired) && startAt && (!workspaceLang || matchesSearch) ? (
+            orderedCandidates.length === 0 || (workspaceLang && !showUnavailable && !orderedCandidates.some(c=>c.ok)) ? (
               <div style={{ color: "#999" }}>{labels.noTeachers}</div>
             ) : (
               <table cellPadding={8} style={{ borderCollapse: "collapse", width: "100%" }}>
@@ -813,7 +874,7 @@ export default function QuickScheduleModal({
                   </tr>
                 </thead>
                 <tbody>
-                  {orderedCandidates.map((c) => (
+                  {orderedCandidates.filter(c=>!workspaceLang||c.ok||showUnavailable).map((c) => (
                     <tr key={c.id} style={{ borderTop: "1px solid #eee" }}>
                       <td>
                         <div style={{ display: "grid", gap: 4 }}>
@@ -832,7 +893,7 @@ export default function QuickScheduleModal({
                             <button type="button" onClick={() => previewWithTeacher(c.id)} disabled={isScheduling}>
                               {isScheduling ? `${labels.preview}...` : labels.preview}
                             </button>
-                            <button type="button" onClick={() => scheduleWithTeacher(c.id)} disabled={isScheduling}>
+                            <button type="button" onClick={() => scheduleWithTeacher(c.id)} disabled={isScheduling || Boolean(workspaceLang && !transferSourceSessionId && (previewKey!==c.id+slotKey || !previewRows.some(row=>row.ok)))}>
                               {isScheduling ? `${labels.schedule}...` : labels.schedule}
                             </button>
                           </div>

@@ -1,3 +1,5 @@
+import StudentPlanner, { WorkspaceNavigation } from "./_components/StudentPlanner";
+import ui from "./_components/student-workspace.module.css";
 import { roomReservationConflict } from "@/lib/room-reservation-conflict";
 import { hasGeneralCareAccess } from "@/lib/care-access";
 ﻿﻿import { redirect } from "next/navigation";
@@ -1365,7 +1367,7 @@ export default async function StudentDetailPage({
   const quickSubjectId = sp?.quickSubjectId ?? "";
   const quickLevelId = sp?.quickLevelId ?? "";
   const quickStartAt = sp?.quickStartAt ?? "";
-  const quickDurationMin = Math.max(15, toInt(sp?.quickDurationMin, 60));
+  const quickDurationMin = Math.max(15, toInt(sp?.quickDurationMin || "60", 60));
   const quickCampusId = sp?.quickCampusId ?? "";
   const quickRoomId = sp?.quickRoomId ?? "";
   const quickTeacherId = sp?.quickTeacherId ?? "";
@@ -1411,10 +1413,18 @@ export default async function StudentDetailPage({
   const coordCheckSpecial = sp?.coordCheckSpecial === "1";
   const coordinationOnly = focus === "scheduling-coordination";
   const sourceWorkflow = source === "students" ? "students" : "";
+  const legacy = sp?.layout === "classic" || coordinationOnly || Boolean(ticketExecutionContext);
+  const defaultTab = viewer?.role === "FINANCE" ? "packages" : viewer?.role === "SALES" ? "profile" : "calendar-tools";
+  const tab = quickOpen || sp?.calendarOpen === "1" || focus === "quick-schedule" || focus === "upcoming-sessions" ? "calendar-tools"
+    : focus === "edit-student" || focus === "enrollments" ? "profile"
+    : focus === "first-purchase-setup" ? "packages"
+    : ["calendar-tools", "packages", "attendance", "follow", "profile"].includes(focus) ? focus : monthParam ? "calendar-tools" : defaultTab;
+  const showSchedule = legacy || tab === "calendar-tools";
+  const showProfile = legacy || tab === "profile";
   const calendarOpen = sp?.calendarOpen === "1" || focus === "calendar-tools";
   const attendanceOpen = focus === "attendance";
   const enrollmentsOpen = focus === "enrollments";
-  const packagesOpen = focus === "packages";
+  const packagesOpen = focus === "packages" || (!legacy && tab === "packages");
   const editStudentOpen = focus === "edit-student";
 
   const now = new Date();
@@ -1556,7 +1566,7 @@ export default async function StudentDetailPage({
       orderBy: { createdAt: "desc" },
       take: 50,
     }),
-    prisma.attendance.findMany({
+    showProfile ? prisma.attendance.findMany({
       where: attendanceWhere,
       include: {
         session: {
@@ -1569,26 +1579,25 @@ export default async function StudentDetailPage({
       },
       orderBy: { session: { startAt: "desc" } },
       take: limit,
-    }),
-    prisma.course.findMany({ orderBy: { name: "asc" } }),
-    prisma.subject.findMany({ include: { course: true }, orderBy: [{ courseId: "asc" }, { name: "asc" }] }),
-    prisma.level.findMany({ include: { subject: { include: { course: true } } }, orderBy: [{ subjectId: "asc" }, { name: "asc" }] }),
-    prisma.teacher.findMany({ include: { subjects: true }, orderBy: { name: "asc" } }),
-    prisma.studentSourceChannel.findMany({ where: { isActive: true }, orderBy: { name: "asc" } }),
-    prisma.studentType.findMany({ where: { isActive: true }, orderBy: { name: "asc" } }),
-    prisma.appointment.findMany({
+    }) : [],
+    showSchedule ? prisma.course.findMany({ orderBy: { name: "asc" } }) : [],
+    showSchedule ? prisma.subject.findMany({ include: { course: true }, orderBy: [{ courseId: "asc" }, { name: "asc" }] }) : [],
+    showSchedule ? prisma.level.findMany({ include: { subject: { include: { course: true } } }, orderBy: [{ subjectId: "asc" }, { name: "asc" }] }) : [],
+    showSchedule ? prisma.teacher.findMany({ include: { subjects: true }, orderBy: { name: "asc" } }) : [],
+    showProfile ? prisma.studentSourceChannel.findMany({ where: { isActive: true }, orderBy: { name: "asc" } }) : [],
+    showProfile ? prisma.studentType.findMany({ where: { isActive: true }, orderBy: { name: "asc" } }) : [],
+    showSchedule ? prisma.appointment.findMany({
       where: { studentId, startAt: { gte: monthStart, lt: monthEnd } },
       include: { teacher: true },
       orderBy: { startAt: "asc" },
-    }),
-    prisma.campus.findMany({ orderBy: { name: "asc" } }),
-    prisma.room.findMany({ include: { campus: true }, orderBy: { name: "asc" } }),
+    }) : [],
+    showSchedule ? prisma.campus.findMany({ orderBy: { name: "asc" } }) : [],
+    showSchedule ? prisma.room.findMany({ include: { campus: true }, orderBy: { name: "asc" } }) : [],
     prisma.studentParentIntake.findFirst({
       where: { studentId },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     }),
   ]);
-
   const activeSchedulingTicket =
     openSchedulingTickets.find((ticket) => ticket.id === coordTicketId) ??
     openSchedulingTickets[0] ??
@@ -1809,7 +1818,7 @@ export default async function StudentDetailPage({
       };
     });
 
-  const teacherSessions = classIds.length
+  const teacherSessions = showSchedule && classIds.length
     ? await prisma.session.findMany({
         where: {
           classId: { in: classIds },
@@ -1855,7 +1864,7 @@ export default async function StudentDetailPage({
   const effectiveSpecialStartAt =
     coordSpecialStartAt && coordSpecialStartAt.includes("T") ? parseDatetimeLocal(coordSpecialStartAt) : null;
   const coordinationPhasePreviewSlots =
-    activeSchedulingTicket && parentAvailabilityPayload && coordinationTeacherOptions.length > 0
+    (legacy || tab === "follow") && activeSchedulingTicket && parentAvailabilityPayload && coordinationTeacherOptions.length > 0
       ? await listSchedulingCoordinationParentMatchedSlots({
           studentId,
           teacherOptions: coordinationTeacherOptions,
@@ -1917,7 +1926,7 @@ export default async function StudentDetailPage({
   };
   const usageSince = new Date(Date.now() - FORECAST_WINDOW_DAYS * 24 * 60 * 60 * 1000);
   const packageIds = packages.map((p) => p.id);
-  const deductedRows = packageIds.length
+  const deductedRows = (legacy || tab === "packages") && packageIds.length
     ? await prisma.packageTxn.groupBy({
         by: ["packageId"],
         where: {
@@ -1982,7 +1991,7 @@ export default async function StudentDetailPage({
   let quickPackageWarn = "";
   const quickCampus = campuses.find((c) => c.id === quickCampusId) ?? null;
   const quickCampusNeedsRoom = campusRequiresRoom(quickCampus);
-  if (quickSubjectId && quickStartAt && quickCampusId && (quickRoomId || !quickCampusNeedsRoom)) {
+  if (showSchedule && quickMode === "create" && quickSubjectId && quickStartAt && quickCampusId && (quickRoomId || !quickCampusNeedsRoom)) {
     const startAt = parseDatetimeLocal(quickStartAt);
     const endAt = new Date(startAt.getTime() + quickDurationMin * 60 * 1000);
     const quickSubject = await prisma.subject.findUnique({
@@ -2500,9 +2509,379 @@ export default async function StudentDetailPage({
       </div>
     </div>
   ) : null;
+  const quickForm = (
+    <QuickScheduleModal
+      workspaceLang={legacy ? undefined : lang}
+      familiarTeachers={[...new Set(teacherSessions.map(s=>s.teacherId??s.class.teacherId))]}
+      studentId={studentId}
+      month={monthLabel(monthDate)}
+      quickSubjectId={quickSubjectId}
+      quickLevelId={quickLevelId}
+      quickStartAt={quickStartAt}
+      quickDurationMin={quickDurationMin}
+      quickCampusId={quickCampusId}
+      quickRoomId={quickRoomId}
+      quickTeacherId={quickTeacherId}
+      transferSourceSessionId={sp?.transferSourceSessionId}
+      studentName={student.name}
+      openOnLoad={quickOpen || focus === "quick-schedule"}
+      subjects={quickSubjects.map((s) => ({
+        id: s.id,
+        name: s.name,
+        courseName: s.course.name,
+        courseId: s.courseId,
+      }))}
+      levels={quickLevels.map((l) => ({
+        id: l.id,
+        name: l.name,
+        subjectId: l.subjectId,
+        subjectName: l.subject.name,
+        courseName: l.subject.course.name,
+      }))}
+      campuses={campuses.map((c) => ({ id: c.id, name: c.name, isOnline: c.isOnline, requiresRoom: c.requiresRoom }))}
+      rooms={rooms.map((r) => ({ id: r.id, name: `${r.name} (${r.campus.name})`, campusId: r.campusId }))}
+      candidates={quickCandidates}
+      sessionOptions={quickRescheduleSessionOptions}
+      scheduleUrl={`/api/admin/students/${encodeURIComponent(studentId)}/quick-appointment`}
+      returnHash={legacy ? "#quick-schedule" : "#calendar-tools"}
+      quickMode={quickMode}
+      quickSessionId={ticketSessionId}
+      ticketExecutionContext={
+        ticketExecutionContext &&
+        (ticketExecutionContext.actionType === "CREATE_SESSION" || ticketExecutionContext.actionType === "RESCHEDULE_SESSION")
+          ? {
+              ticketId: ticketExecutionContext.ticketId,
+              actionId: ticketExecutionContext.actionId,
+              actionType: ticketExecutionContext.actionType,
+              sourceSessionId: ticketExecutionContext.sourceSessionId,
+              returnHref: ticketExecutionContext.returnHref,
+            }
+          : null
+      }
+      warning={quickPackageWarn}
+      labels={{
+        title: tl(lang, "Quick Schedule"),
+        open: legacy ? tl(lang, "Open Modal") : t(lang, "+ New lesson", "＋ 新增排课"),
+        mode: tl(lang, "Mode"),
+        modeCreate: tl(lang, "Create New Sessions"),
+        modeReschedule: tl(lang, "Reschedule Existing Session"),
+        course: tl(lang, "Course"),
+        subject: tl(lang, "Subject"),
+        level: tl(lang, "Level (optional)"),
+        campus: tl(lang, "Campus"),
+        room: tl(lang, "Room"),
+        roomOptional: tl(lang, "optional"),
+        start: tl(lang, "Start"),
+        newStart: tl(lang, "New Start"),
+        duration: tl(lang, "Duration (minutes)"),
+        newDuration: tl(lang, "New Duration (minutes)"),
+        find: tl(lang, "Find Available Teachers"),
+        close: tl(lang, "Close"),
+        teacher: tl(lang, "Teacher"),
+        status: tl(lang, "Status"),
+        action: tl(lang, "Action"),
+        available: tl(lang, "Available"),
+        preview: tl(lang, "Preview"),
+        previewTitle: tl(lang, "Preview Result"),
+        repeatWeeks: tl(lang, "Repeat Weeks"),
+        onConflict: tl(lang, "On Conflict"),
+        rejectImmediately: tl(lang, "Reject Immediately"),
+        skipConflicts: tl(lang, "Skip Conflicts"),
+        targetSession: tl(lang, "Target Session"),
+        targetScope: tl(lang, "Reschedule Scope"),
+        thisSessionOnly: tl(lang, "This Session Only"),
+        futureSessions: tl(lang, "This + Future Sessions"),
+        noTeachers: tl(lang, "No eligible teachers found."),
+        chooseHint: tl(lang, "Choose subject, campus, room and time to match teachers."),
+        schedule: tl(lang, "Schedule"),
+        roomRequiredOffline: tl(lang, "Room is required for this campus."),
+      }}
+    />
+  );
+  const academicProfile = (
+    <div
+      style={{
+        border: "1px solid #bfdbfe",
+        background: "#eff6ff",
+        borderRadius: 12,
+        padding: 14,
+        marginBottom: 14,
+        display: "grid",
+        gap: 12,
+      }}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <div>
+          <div style={{ fontWeight: 800 }}>{t(lang, "Academic Management Profile", "学业管理档案")}</div>
+          <div style={{ color: "#475569", fontSize: 12 }}>
+            {t(lang, "Use this as the student's operating brief: risk, parent concern, owner, and next action.", "这里作为学生经营简报：风险、家长焦虑、负责人和下一步动作。")}
+          </div>
+        </div>
+        <a href="#edit-student" style={{ fontWeight: 700 }}>
+          {tl(lang, "Edit Student")}
+        </a>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
+        <div style={{ border: "1px solid #dbeafe", background: "#fff", borderRadius: 10, padding: 10 }}>
+          <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Service plan", "服务计划")}</div>
+          <div style={{ fontWeight: 800 }}>{servicePlanLabel(student.servicePlanType)}</div>
+          <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
+            {servicePlanCadence(student.servicePlanType)}
+          </div>
+        </div>
+        <div style={{ border: "1px solid #dbeafe", background: "#fff", borderRadius: 10, padding: 10 }}>
+          <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Risk level", "风险等级")}</div>
+          <div style={{ fontWeight: 800, color: academicRiskColor(student.academicRiskLevel) }}>
+            {academicRiskLabel(lang, student.academicRiskLevel)}
+          </div>
+        </div>
+        <div style={{ border: "1px solid #dbeafe", background: "#fff", borderRadius: 10, padding: 10 }}>
+          <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Advisor", "负责顾问")}</div>
+          <div style={{ fontWeight: 800 }}>{student.advisorOwner || "-"}</div>
+        </div>
+        <div style={{ border: "1px solid #dbeafe", background: "#fff", borderRadius: 10, padding: 10 }}>
+          <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Next action due", "下一步截止")}</div>
+          <div style={{ fontWeight: 800 }}>
+            {student.nextActionDue ? formatBusinessDateOnly(new Date(student.nextActionDue)) : "-"}
+          </div>
+        </div>
+        <div style={{ border: "1px solid #dbeafe", background: "#fff", borderRadius: 10, padding: 10 }}>
+          <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Profile completeness", "档案完整度")}</div>
+          <div style={{ fontWeight: 800 }}>
+            {academicProfileCompleteness(student).percent}%
+          </div>
+          <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
+            {academicProfileCompleteness(student).filled}/{academicProfileCompleteness(student).total}
+          </div>
+        </div>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 10 }}>
+        <div style={{ border: "1px solid #dbeafe", background: "#fff", borderRadius: 10, padding: 10 }}>
+          <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Parent concern", "家长主要焦虑")}</div>
+          <div style={{ whiteSpace: "pre-wrap" }}>{student.mainAnxiety || "-"}</div>
+        </div>
+        <div style={{ border: "1px solid #dbeafe", background: "#fff", borderRadius: 10, padding: 10 }}>
+          <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Current risk", "当前风险")}</div>
+          <div style={{ whiteSpace: "pre-wrap" }}>{student.currentRiskSummary || "-"}</div>
+        </div>
+        <div style={{ border: "1px solid #dbeafe", background: "#fff", borderRadius: 10, padding: 10 }}>
+          <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Next action", "下一步动作")}</div>
+          <div style={{ whiteSpace: "pre-wrap" }}>{student.nextAction || "-"}</div>
+        </div>
+      </div>
+    </div>
+  );
+  const profileSnapshot = (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10 }}>
+      <div>
+        <div style={{ fontSize: 12, color: "#666" }}>{tl(lang, "School")}</div>
+        <div style={{ fontWeight: 700 }}>{student.school ?? "-"}</div>
+      </div>
+      <div>
+        <div style={{ fontSize: 12, color: "#666" }}>{tl(lang, "Grade")}</div>
+        <div style={{ fontWeight: 700 }}>{student.grade ?? "-"}</div>
+      </div>
+      <div>
+        <div style={{ fontSize: 12, color: "#666" }}>{tl(lang, "Source")}</div>
+        <div style={{ fontWeight: 700 }}>{student.sourceChannel?.name ?? "-"}</div>
+      </div>
+      <div>
+        <div style={{ fontSize: 12, color: "#666" }}>{tl(lang, "Type")}</div>
+        <div style={{ fontWeight: 700 }}>{student.studentType?.name ?? "-"}</div>
+      </div>
+      <div>
+        <div style={{ fontSize: 12, color: "#666" }}>{tl(lang, "Enrollments")}</div>
+        <div style={{ fontWeight: 700 }}>{enrollCount}</div>
+      </div>
+      <div>
+        <div style={{ fontSize: 12, color: "#666" }}>{tl(lang, "Packages")}</div>
+        <div style={{ fontWeight: 700 }}>{packageCount}</div>
+      </div>
+      <div>
+        <div style={{ fontSize: 12, color: "#666" }}>{t(lang, "Classified parent cancellations", "已分类家长取消次数")}</div>
+        <div style={{ fontWeight: 700 }}>{excusedCount}</div>
+      </div>
+      <div>
+        <div style={{ fontSize: 12, color: "#666" }}>{tl(lang, "Recent Attendance")}</div>
+        <div style={{ fontWeight: 700 }}>{attendances.length}</div>
+      </div>
+    </div>
+  );
+  const profileLinks = (
+    <>
+    {canOpenCare ? <a href={`/admin/care?forStudent=${encodeURIComponent(studentId)}`} style={{ padding: "8px 12px", border: "1px solid #99f6e4", borderRadius: 10, background: "#f0fdfa", color: "#0f766e", fontWeight: 800, textDecoration: "none" }}>{t(lang, "Full care projects", "全托管项目")}</a> : null}
+    <a
+      href={`/admin/students/${encodeURIComponent(studentId)}/school-applications`}
+      style={{ padding: "8px 12px", border: "1px solid #93c5fd", borderRadius: 10, background: "#eff6ff", color: "#1d4ed8", fontWeight: 800, textDecoration: "none" }}
+    >
+      {t(lang, "School application service", "学校申请服务")}
+    </a>
+    <a
+      href={`/api/exports/student-detail/${studentId}`}
+      style={{ padding: "8px 12px", border: "1px solid #cbd5e1", borderRadius: 10, background: "#fff", textDecoration: "none" }}
+    >
+      {tl(lang, "Export Student Report")}
+    </a>
+    <a
+      href={`/admin/students/${encodeURIComponent(studentId)}/learning-evidence`}
+      style={{ padding: "8px 12px", border: "1px solid #99f6e4", borderRadius: 10, background: "#f0fdfa", color: "#0f766e", fontWeight: 800, textDecoration: "none" }}
+    >
+      {tl(lang, "Learning Evidence")}
+    </a>
+    </>
+  );
+  const downloadForm = (
+    <form
+      method="GET"
+      action={`/api/exports/student-schedule/${studentId}`}
+      style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}
+    >
+      <span style={{ fontWeight: 700 }}>{tl(lang, "Date Range")}:</span>
+      <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+        {tl(lang, "From")}
+        <input name="start" type="date" defaultValue={fmtDateInput(monthStart)} />
+      </label>
+      <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+        {tl(lang, "To")}
+        <input name="end" type="date" defaultValue={fmtDateInput(new Date(monthEnd.getTime() - 1))} />
+      </label>
+      <button type="submit">{tl(lang, "Download by Date Range")}</button>
+    </form>
+  );
+  function lessonActions(s: (typeof teacherSessions)[number]) {
+    const att = monthAttendanceMap.get(s.id);
+    const cancelled = att?.status === "EXCUSED";
+    return <>
+      {allowAdjustment && !cancelled && !ticketExecutionContext && s.class.capacity === 1 && s.class.subjectId && s.startAt > now && (
+        <AdjustLesson id={s.id} studentId={studentId} />
+      )}
+      <SessionCancelRestoreClient
+        studentId={studentId}
+        sessionId={s.id}
+        initialCancelled={cancelled}
+        initialCharge={Boolean(att?.excusedCharge)}
+        initialRequestedBy={att?.cancellationRequestedBy}
+        initialNote={att?.cancellationReason}
+        durationMinutes={Math.round((s.endAt.getTime()-s.startAt.getTime())/60000)}
+        sessionLabel={`${formatBusinessDateTime(s.startAt)} · ${s.class.course.name}`}
+        lang={lang}
+        parentCancellationCount={parentCancellationCount}
+        transferLesson={s.class.capacity === 1 && s.class.subjectId && s.startAt > now && !ticketExecutionContext ? {
+          id: s.id, studentId, subjectId: s.class.subjectId, levelId: s.class.levelId ?? "",
+          teacherId: s.teacherId ?? s.class.teacherId, campusId: s.class.campusId, roomId: s.class.roomId ?? "",
+          startAt: fmtDatetimeLocal(s.startAt), durationMin: Math.round((s.endAt.getTime() - s.startAt.getTime()) / 60000),
+        } : undefined}
+        variant="compact"
+        labels={{
+          cancel: tl(lang, "Cancel"),
+          restore: tl(lang, "Restore"),
+          restoreConfirm: tl(lang, "Restore this session?"),
+          delete: tl(lang, "Delete Session"),
+          deleteConfirm: tl(lang, "Delete this session? This cannot be undone."),
+          charge: tl(lang, "Charge"),
+          note: tl(lang, "Note"),
+        }}
+        returnHash="#calendar-tools"
+        ticketExecutionContext={ticketExecutionContext?.actionType === "CANCEL_SESSION" && ticketExecutionContext.sourceSessionId === s.id ? ticketExecutionContext : null}
+      />
+    </>;
+  }
+  const tabs = [
+    ["calendar-tools", t(lang,"Schedule","课表排课")],
+    ["packages", t(lang,"Packages & fees","课时与费用")],
+    ["attendance", t(lang,"Records","上课记录")],
+    ["follow", t(lang,"Follow-up","教务跟进")],
+    ["profile", t(lang,"Profile","学生档案")],
+  ];
+  function workspaceHref(destination:string, date=monthDate, extra:Record<string,string>={}) {
+    const query = new URLSearchParams(studentWorkflowParams);
+    query.set("focus", destination);
+    query.set("month", monthLabel(date));
+    for (const [key,value] of Object.entries(extra)) query.set(key,value);
+    return "/admin/students/"+studentId+"?"+query;
+  }
+  const nextLesson = nextUpcomingCancelled ? null : nextUpcomingSession;
+  const pending = renewalTasks.length + openSchedulingTickets.length;
+  const today = fmtYMD(now);
+  const newLesson = workspaceHref("calendar-tools",monthDate,{quickOpen:"1"});
+  const scheduleEntries = !legacy && showSchedule ? teacherSessions.map(s => {
+    const att = monthAttendanceMap.get(s.id);
+    const status = att?.status === "EXCUSED" ? "cancelled" as const : att?.status === "PRESENT" ? "done" as const
+      : att?.status === "LATE" ? "late" as const : att?.status === "ABSENT" ? "absent" as const
+      : s.endAt < now ? "pending" as const : "planned" as const;
+    const change = latestTeacherChangeMap.get(s.id);
+    const canMove = quickRescheduleSessionOptions.some(row=>row.id===s.id);
+    const timing = {quickStartAt:fmtDatetimeLocal(s.startAt), quickDurationMin:String(Math.round((+s.endAt- +s.startAt)/60000)),quickOpen:"1"};
+    return {
+      id:s.id,day:fmtYMD(s.startAt),time:fmtHHMM(s.startAt)+"–"+fmtHHMM(s.endAt),status,
+      subject:s.class.subject?.name || s.class.course.name,
+      course:[s.class.subject && s.class.course.name,s.class.level?.name,s.class.capacity===1?t(lang,"1-on-1","一对一"):t(lang,"Group","小班")].filter(Boolean).join(" · "),
+      teacher:s.teacher?.name ?? s.class.teacher.name,place:[s.class.campus.name,s.class.room?.name].filter(Boolean).join(" · "),
+      actions:<>
+        {change && <span>{tl(lang,"Change Teacher")} · {change.fromTeacher.name} → {change.toTeacher.name}</span>}
+        {att?.excusedCharge && <strong>{tl(lang,"Charged")}</strong>}
+        {canMove && <a href={workspaceHref("calendar-tools",monthDate,{...timing,quickMode:"reschedule",ticketSessionId:s.id})}>{t(lang,"Change time","修改上课时间")}</a>}
+        {lessonActions(s)}
+        {canMove && <details><summary>{tl(lang,"Change Teacher")}</summary>
+          <SessionReplaceTeacherClient
+            studentId={studentId}
+            sessionId={s.id}
+            teachers={teachers
+              .filter((tch) => canTeachSubject(tch, s.class.subjectId))
+              .map((tch) => ({ id: tch.id, name: tch.name }))}
+            labels={{
+              changeTeacher: tl(lang, "Change Teacher"),
+              selectTeacher: tl(lang, "Select teacher"),
+              reasonOptional: tl(lang, "Reason (optional)"),
+              replaceTeacher: tl(lang, "Replace Teacher"),
+              ok: tl(lang, "OK"),
+              error: tl(lang, "Error"),
+            }}
+            returnHash="#calendar-tools"
+            initialTeacherId=""
+            ticketExecutionContext={null}
+          />
+        </details>}
+        <a href={workspaceHref("calendar-tools",monthDate,{...timing,quickSubjectId:s.class.subjectId??"",quickCampusId:s.class.campusId,quickRoomId:s.class.roomId??"",quickLevelId:s.class.levelId??""})}>{tl(lang,"Add Another Course")}</a>
+      </>
+    };
+  }) : [];
+  const appointments = monthAppointments.map(a=>({
+    id:a.id,day:fmtYMD(a.startAt),time:fmtHHMM(a.startAt)+"–"+fmtHHMM(a.endAt),status:"appointment" as const,
+    subject:tl(lang,"Appt"),course:"",teacher:a.teacher.name,place:a.mode
+  }));
+  const currentParams = new URLSearchParams();
+  for(const [key,value] of Object.entries(sp??{})) if(typeof value==="string") currentParams.set(key,value);
+  currentParams.delete("layout");
+  const modernLink = "?" + currentParams;
+  currentParams.set("layout","classic");
+  const planner = <StudentPlanner key={monthLabel(monthDate)} lang={lang} studentId={studentId} month={monthLabel(monthDate)} today={today}
+    days={calendarDays.filter((_,i)=>i<35||calendarDays[35].inMonth).map(d=>({date:fmtYMD(d.date),inMonth:d.inMonth}))}
+    previous={workspaceHref("calendar-tools",prevMonth)} next={workspaceHref("calendar-tools",nextMonth)}
+    current={workspaceHref("calendar-tools",now)} upcoming={workspaceHref("upcoming-sessions")} download={downloadForm}
+    createHref={newLesson} entries={[...scheduleEntries,...appointments].sort((a,b)=>(a.day+a.time).localeCompare(b.day+b.time))}/>;
+
   return (
-    <div>
+    <div className={legacy ? undefined : ui.workspace}>
       <StudentDetailHashStateClient />
+      {!legacy ? <>
+        <WorkspaceNavigation title={student.name+" · "+tabs.find(([key])=>key===tab)?.[1]} focus={focus}/>
+        <div className={ui.back}><a href={studentsReturnHref}>← {tl(lang,"Back to Students")}</a><a href={"?"+currentParams}>{t(lang,"Classic view","切换旧版")}</a></div>
+        <header data-workbench-sticky-guard="compact" className={ui.header} id="student-workbench-bar">
+          <div className={ui.identity}>
+            <div className={ui.row}><h1>{student.name}</h1><small>{[student.school,student.grade].filter(Boolean).join(" · ")}</small></div>
+            {showSchedule ? <div id="quick-schedule" className={ui.primary}>{quickForm}</div> : <a className={ui.primary} href={newLesson}>{t(lang,"+ New lesson","＋ 新增排课")}</a>}
+          </div>
+          <div className={ui.summary}>
+            <a href={workspaceHref("packages")}>{t(lang,"Remaining","剩余课时")}<b>{activeHourPackageCount ? fmtMinutes(totalRemainingMinutes) : activePackageCount ? t(lang,"Monthly plan","月卡") : "—"}</b></a>
+            <a href={workspaceHref("upcoming-sessions")}>{t(lang,"Next lesson","下一节")}<b>{nextLesson ? formatBusinessDateTime(nextLesson.startAt)+" · "+(nextLesson.class.subject?.name??nextLesson.class.course.name)+" · "+(nextLesson.teacher?.name??nextLesson.class.teacher.name) : t(lang,"None in 60 days","60天内暂无")}</b></a>
+            <a href={workspaceHref("follow")} data-warn={pending>0}>{t(lang,"Coordination & renewal","协调与续费")}<b>{pending}{openSchedulingTickets.length===6?"+":""}</b></a>
+            {unpaidPackageCount>0 && <a data-warn="true" href={workspaceHref("packages")}>{tl(lang,"Unpaid packages")}<b>{unpaidPackageCount}</b></a>}
+          </div>
+          <nav className={ui.tabs}>{tabs.map(([key,label])=><a key={key} href={workspaceHref(key)} aria-current={tab===key?"page":undefined}>{label}</a>)}</nav>
+        </header>
+      </> : <>
+      {sp?.layout==="classic" && !ticketExecutionContext && !coordinationOnly && <a href={modernLink}>{t(lang,"New workspace","切换新版工作台")}</a>}
       <div style={{ ...workbenchHeroStyle("indigo"), gap: 14, marginBottom: 16 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12 }}>
           <div style={{ display: "grid", gap: 8 }}>
@@ -2528,25 +2907,7 @@ export default async function StudentDetailPage({
             </div>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            {canOpenCare ? <a href={`/admin/care?forStudent=${encodeURIComponent(studentId)}`} style={{ padding: "8px 12px", border: "1px solid #99f6e4", borderRadius: 10, background: "#f0fdfa", color: "#0f766e", fontWeight: 800, textDecoration: "none" }}>{t(lang, "Full care projects", "全托管项目")}</a> : null}
-            <a
-              href={`/admin/students/${encodeURIComponent(studentId)}/school-applications`}
-              style={{ padding: "8px 12px", border: "1px solid #93c5fd", borderRadius: 10, background: "#eff6ff", color: "#1d4ed8", fontWeight: 800, textDecoration: "none" }}
-            >
-              {t(lang, "School application service", "学校申请服务")}
-            </a>
-            <a
-              href={`/api/exports/student-detail/${studentId}`}
-              style={{ padding: "8px 12px", border: "1px solid #cbd5e1", borderRadius: 10, background: "#fff", textDecoration: "none" }}
-            >
-              {tl(lang, "Export Student Report")}
-            </a>
-            <a
-              href={`/admin/students/${encodeURIComponent(studentId)}/learning-evidence`}
-              style={{ padding: "8px 12px", border: "1px solid #99f6e4", borderRadius: 10, background: "#f0fdfa", color: "#0f766e", fontWeight: 800, textDecoration: "none" }}
-            >
-              {tl(lang, "Learning Evidence")}
-            </a>
+            {profileLinks}
             <a
               href="#calendar-tools"
               style={{ padding: "8px 12px", border: "1px solid #cbd5e1", borderRadius: 10, background: "#fff", textDecoration: "none" }}
@@ -2592,77 +2953,7 @@ export default async function StudentDetailPage({
         </div>
       </div>
 
-      <div
-        style={{
-          border: "1px solid #bfdbfe",
-          background: "#eff6ff",
-          borderRadius: 12,
-          padding: 14,
-          marginBottom: 14,
-          display: "grid",
-          gap: 12,
-        }}
-      >
-        <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-          <div>
-            <div style={{ fontWeight: 800 }}>{t(lang, "Academic Management Profile", "学业管理档案")}</div>
-            <div style={{ color: "#475569", fontSize: 12 }}>
-              {t(lang, "Use this as the student's operating brief: risk, parent concern, owner, and next action.", "这里作为学生经营简报：风险、家长焦虑、负责人和下一步动作。")}
-            </div>
-          </div>
-          <a href="#edit-student" style={{ fontWeight: 700 }}>
-            {tl(lang, "Edit Student")}
-          </a>
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
-          <div style={{ border: "1px solid #dbeafe", background: "#fff", borderRadius: 10, padding: 10 }}>
-            <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Service plan", "服务计划")}</div>
-            <div style={{ fontWeight: 800 }}>{servicePlanLabel(student.servicePlanType)}</div>
-            <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
-              {servicePlanCadence(student.servicePlanType)}
-            </div>
-          </div>
-          <div style={{ border: "1px solid #dbeafe", background: "#fff", borderRadius: 10, padding: 10 }}>
-            <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Risk level", "风险等级")}</div>
-            <div style={{ fontWeight: 800, color: academicRiskColor(student.academicRiskLevel) }}>
-              {academicRiskLabel(lang, student.academicRiskLevel)}
-            </div>
-          </div>
-          <div style={{ border: "1px solid #dbeafe", background: "#fff", borderRadius: 10, padding: 10 }}>
-            <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Advisor", "负责顾问")}</div>
-            <div style={{ fontWeight: 800 }}>{student.advisorOwner || "-"}</div>
-          </div>
-          <div style={{ border: "1px solid #dbeafe", background: "#fff", borderRadius: 10, padding: 10 }}>
-            <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Next action due", "下一步截止")}</div>
-            <div style={{ fontWeight: 800 }}>
-              {student.nextActionDue ? formatBusinessDateOnly(new Date(student.nextActionDue)) : "-"}
-            </div>
-          </div>
-          <div style={{ border: "1px solid #dbeafe", background: "#fff", borderRadius: 10, padding: 10 }}>
-            <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Profile completeness", "档案完整度")}</div>
-            <div style={{ fontWeight: 800 }}>
-              {academicProfileCompleteness(student).percent}%
-            </div>
-            <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
-              {academicProfileCompleteness(student).filled}/{academicProfileCompleteness(student).total}
-            </div>
-          </div>
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 10 }}>
-          <div style={{ border: "1px solid #dbeafe", background: "#fff", borderRadius: 10, padding: 10 }}>
-            <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Parent concern", "家长主要焦虑")}</div>
-            <div style={{ whiteSpace: "pre-wrap" }}>{student.mainAnxiety || "-"}</div>
-          </div>
-          <div style={{ border: "1px solid #dbeafe", background: "#fff", borderRadius: 10, padding: 10 }}>
-            <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Current risk", "当前风险")}</div>
-            <div style={{ whiteSpace: "pre-wrap" }}>{student.currentRiskSummary || "-"}</div>
-          </div>
-          <div style={{ border: "1px solid #dbeafe", background: "#fff", borderRadius: 10, padding: 10 }}>
-            <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Next action", "下一步动作")}</div>
-            <div style={{ whiteSpace: "pre-wrap" }}>{student.nextAction || "-"}</div>
-          </div>
-        </div>
-      </div>
+      {academicProfile}
 
       <ParentPortalCardClient studentId={studentId} />
 
@@ -2698,11 +2989,13 @@ export default async function StudentDetailPage({
           }
         />
       ) : null}
+      </>}
 
       {err ? <NoticeBanner type="error" title={tl(lang, "Error")} message={humanizeSchedulingGateMessage(lang, err)} /> : null}
       {msg ? <NoticeBanner type="success" title={tl(lang, "OK")} message={msg} /> : null}
 
       <div style={{ display: "grid", gap: 16 }}>
+        {legacy && <>
         {!coordinationOnly ? (
           <>
             {firstPurchaseSetupCard}
@@ -2841,40 +3134,7 @@ export default async function StudentDetailPage({
                     {t(lang, "Open this only when you need background details. The next-action panel stays first for daily work.", "只有需要背景资料时再展开这里；日常处理先看右侧下一步操作。")}
                   </div>
                 </div>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10 }}>
-                  <div>
-                    <div style={{ fontSize: 12, color: "#666" }}>{tl(lang, "School")}</div>
-                    <div style={{ fontWeight: 700 }}>{student.school ?? "-"}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, color: "#666" }}>{tl(lang, "Grade")}</div>
-                    <div style={{ fontWeight: 700 }}>{student.grade ?? "-"}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, color: "#666" }}>{tl(lang, "Source")}</div>
-                    <div style={{ fontWeight: 700 }}>{student.sourceChannel?.name ?? "-"}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, color: "#666" }}>{tl(lang, "Type")}</div>
-                    <div style={{ fontWeight: 700 }}>{student.studentType?.name ?? "-"}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, color: "#666" }}>{tl(lang, "Enrollments")}</div>
-                    <div style={{ fontWeight: 700 }}>{enrollCount}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, color: "#666" }}>{tl(lang, "Packages")}</div>
-                    <div style={{ fontWeight: 700 }}>{packageCount}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, color: "#666" }}>{t(lang, "Classified parent cancellations", "已分类家长取消次数")}</div>
-                    <div style={{ fontWeight: 700 }}>{excusedCount}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, color: "#666" }}>{tl(lang, "Recent Attendance")}</div>
-                    <div style={{ fontWeight: 700 }}>{attendances.length}</div>
-                  </div>
-                </div>
+                {profileSnapshot}
               </details>
 
               <div
@@ -3785,9 +4045,26 @@ export default async function StudentDetailPage({
             </div>
           </div>
         )}
+        </>}
+        {!legacy && tab==="follow" && <div className={ui.stack}>
+          <div className={ui.links}><a href={studentCoordinationHref}>{t(lang,"Scheduling coordination","排课协调")}</a><a href="/admin/renewals">{t(lang,"Renewals","续费跟进")}</a></div>
+          {openSchedulingTickets.map(ticket=><a key={ticket.id} href={buildCoordinationTicketPanelHref(ticket.id)}>{ticket.ticketNo} · {ticket.course} · {ticket.nextAction || ticket.status} · {ticket.owner}</a>)}
+          {student.nextAction && <p>{t(lang,"Next action","下一步")} · {student.nextAction}</p>}
+          {!pending && !student.nextAction && <p>{t(lang,"No outstanding coordination or renewals","暂无待处理的排课协调或续费任务")}</p>}
+        </div>}
+        {!legacy && tab==="profile" && <>
+          <div className={ui.links}><a href={workspaceHref("edit-student")+"#edit-student"}>{tl(lang,"Edit Student")}</a>{profileLinks}</div>
+          {profileSnapshot}
+          {academicProfile}
+          <ParentPortalCardClient studentId={studentId} />
+        </>}
+        {!legacy && tab==="packages" && firstPurchaseSetupCard}
+        {!legacy && tab==="attendance" && <a href={`/admin/students/${studentId}/learning-evidence`}>{tl(lang,"Learning Evidence")} →</a>}
+        {!legacy && showSchedule && (focus==="upcoming-sessions" ? <a href={workspaceHref("calendar-tools")}>← {t(lang,"Calendar","返回月历")}</a> : planner)}
 
         {!coordinationOnly ? (
         <>
+      {(legacy) && (
         <details id="calendar-tools" open={Boolean(quickOpen || calendarOpen)} style={{ marginBottom: 14 }}>
             <summary style={{ fontWeight: 700 }}>{t(lang, "Planning tools & calendar", "排课工具与日历")}</summary>
             <div
@@ -3802,22 +4079,7 @@ export default async function StudentDetailPage({
               }}
             >
               <div style={{ fontWeight: 700 }}>{tl(lang, "Download Schedule PDF")}</div>
-              <form
-                method="GET"
-                action={`/api/exports/student-schedule/${studentId}`}
-                style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}
-              >
-                <span style={{ fontWeight: 700 }}>{tl(lang, "Date Range")}:</span>
-                <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-                  {tl(lang, "From")}
-                  <input name="start" type="date" defaultValue={fmtDateInput(monthStart)} />
-                </label>
-                <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-                  {tl(lang, "To")}
-                  <input name="end" type="date" defaultValue={fmtDateInput(new Date(monthEnd.getTime() - 1))} />
-                </label>
-                <button type="submit">{tl(lang, "Download by Date Range")}</button>
-              </form>
+              {downloadForm}
             </div>
       <div style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 8 }}>
         <a
@@ -3974,38 +4236,7 @@ export default async function StudentDetailPage({
                             {tl(lang, "Cancelled")}
                           </span>
                           <div style={{ marginTop: 4 }}>
-                            {allowAdjustment && !cancelled && !ticketExecutionContext && s.class.capacity === 1 && s.class.subjectId && s.startAt > now && (
-                              <AdjustLesson id={s.id} studentId={studentId} />
-                            )}
-                            <SessionCancelRestoreClient
-                              studentId={studentId}
-                              sessionId={s.id}
-                              initialCancelled={cancelled}
-                              initialCharge={Boolean(att?.excusedCharge)}
-                              initialRequestedBy={att?.cancellationRequestedBy}
-                              initialNote={att?.cancellationReason}
-                              durationMinutes={Math.round((s.endAt.getTime()-s.startAt.getTime())/60000)}
-                              sessionLabel={`${formatBusinessDateTime(s.startAt)} · ${s.class.course.name}`}
-                              lang={lang}
-                              parentCancellationCount={parentCancellationCount}
-                              transferLesson={s.class.capacity === 1 && s.class.subjectId && s.startAt > now && !ticketExecutionContext ? {
-                                id: s.id, studentId, subjectId: s.class.subjectId, levelId: s.class.levelId ?? "",
-                                teacherId: s.teacherId ?? s.class.teacherId, campusId: s.class.campusId, roomId: s.class.roomId ?? "",
-                                startAt: fmtDatetimeLocal(s.startAt), durationMin: Math.round((s.endAt.getTime() - s.startAt.getTime()) / 60000),
-                              } : undefined}
-                              variant="compact"
-                              labels={{
-                                cancel: tl(lang, "Cancel"),
-                                restore: tl(lang, "Restore"),
-                                restoreConfirm: tl(lang, "Restore this session?"),
-                                delete: tl(lang, "Delete Session"),
-                                deleteConfirm: tl(lang, "Delete this session? This cannot be undone."),
-                                charge: tl(lang, "Charge"),
-                                note: tl(lang, "Note"),
-                              }}
-                              returnHash="#calendar-tools"
-                              ticketExecutionContext={ticketExecutionContext?.actionType === "CANCEL_SESSION" && ticketExecutionContext.sourceSessionId === s.id ? ticketExecutionContext : null}
-                            />
+                            {lessonActions(s)}
                           </div>
                         </div>
                       );
@@ -4021,10 +4252,12 @@ export default async function StudentDetailPage({
         </tbody>
       </table>
             </details>
+      )}
 
+      {(showProfile) && (
       <details id="enrollments" open={enrollmentsOpen} style={{ marginBottom: 14 }}>
         <summary style={{ fontWeight: 700 }}>{tl(lang, "Enrollments")} ({enrollments.length})</summary>
-      {sectionReturnBar(lang, {
+      {legacy && sectionReturnBar(lang, {
         hint: t(lang, "Use enrollments to confirm the current teaching container before changing packages or future sessions.", "先在这里确认当前报名归属，再决定是否去改课包或未来课次。"),
         links: [
           { href: "#packages", label: tl(lang, "Packages") },
@@ -4072,7 +4305,9 @@ export default async function StudentDetailPage({
         </div>
       )}
       </details>
+      )}
 
+      {(legacy || tab==="packages" || (tab==="follow" && renewalTasks.length>0)) && (
       <section style={{ marginBottom: 14, padding: 14, border: renewalTasks.length ? "1px solid #fdba74" : "1px solid #e2e8f0", borderRadius: 12, background: renewalTasks.length ? "#fff7ed" : "#f8fafc" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <div>
@@ -4092,10 +4327,12 @@ export default async function StudentDetailPage({
           </div>
         ))}
       </section>
+      )}
 
+      {(legacy || tab==="packages") && (
       <details id="packages" open={packagesOpen} style={{ marginBottom: 14 }}>
         <summary style={{ fontWeight: 700 }}>{tl(lang, "Packages")} ({packageCount})</summary>
-      {sectionReturnBar(lang, {
+      {legacy && sectionReturnBar(lang, {
         hint: t(lang, "Package balance and payment status usually decide whether the next step should be billing follow-up or schedule work.", "课包余额和付款状态通常决定下一步该先走账务跟进还是排课处理。"),
         links: [
           { href: "#attendance", label: t(lang, "Course records", "课程记录") },
@@ -4302,12 +4539,16 @@ export default async function StudentDetailPage({
         </div>
       )}
       </details>
+      )}
 
+      {(legacy || tab==="attendance") && (
       <details id="attendance" open={attendanceOpen} style={{ marginBottom: 14, scrollMarginTop: 110 }}>
         <summary style={{ fontWeight: 700 }}>{t(lang, "Course records", "课程记录")}</summary>
         {lessonRecordsContent ?? <a href={`/admin/students/${studentId}?focus=attendance#attendance`}>{t(lang, "Open course records", "查看课程记录")}</a>}
       </details>
+      )}
 
+      {(legacy || focus==="upcoming-sessions") && (
       <details id="upcoming-sessions" open style={{ marginBottom: 14 }}>
         <summary style={{ fontWeight: 700 }}>{ticketTargetSession ? t(lang, "Ticket lesson and upcoming sessions", "工单原课程及后续课程") : tl(lang, "Upcoming Sessions")} ({executionSessions.length})</summary>
       {ticketExecutionContext && ["CANCEL_SESSION", "REPLACE_TEACHER"].includes(ticketExecutionContext.actionType) ? (
@@ -4315,7 +4556,7 @@ export default async function StudentDetailPage({
           正在处理工单中的指定课程。完成下面高亮课程的正式操作后，系统会自动更新工单并返回。 / Complete the highlighted lesson action to update the ticket automatically.
         </div>
       ) : null}
-      {sectionReturnBar(lang, {
+      {legacy && sectionReturnBar(lang, {
         hint: t(lang, "Use this section for the next real lesson, then return to the workbench bar if you need packages, attendance, or edit tools.", "这里适合处理下一节真实课次；如果还要看课包、点名或学生资料，就从这里回到工作条。"),
         links: [
           { href: "#packages", label: tl(lang, "Packages") },
@@ -4480,7 +4721,9 @@ export default async function StudentDetailPage({
         </div>
       )}
       </details>
+      )}
 
+      {(legacy) && (
       <details open id="quick-schedule" style={{ marginBottom: 14 }}>
         <summary style={{ fontWeight: 700 }}>{tl(lang, "Quick Schedule (by Student Time)")}</summary>
         {sectionReturnBar(lang, {
@@ -4490,95 +4733,13 @@ export default async function StudentDetailPage({
             { href: "#packages", label: tl(lang, "Packages") },
           ],
         })}
-        <QuickScheduleModal
-          studentId={studentId}
-          month={monthLabel(monthDate)}
-          quickSubjectId={quickSubjectId}
-          quickLevelId={quickLevelId}
-          quickStartAt={quickStartAt}
-          quickDurationMin={quickDurationMin}
-          quickCampusId={quickCampusId}
-          quickRoomId={quickRoomId}
-          quickTeacherId={quickTeacherId}
-          transferSourceSessionId={sp?.transferSourceSessionId}
-          studentName={student.name}
-          openOnLoad={quickOpen || focus === "quick-schedule"}
-          subjects={quickSubjects.map((s) => ({
-            id: s.id,
-            name: s.name,
-            courseName: s.course.name,
-            courseId: s.courseId,
-          }))}
-          levels={quickLevels.map((l) => ({
-            id: l.id,
-            name: l.name,
-            subjectId: l.subjectId,
-            subjectName: l.subject.name,
-            courseName: l.subject.course.name,
-          }))}
-          campuses={campuses.map((c) => ({ id: c.id, name: c.name, isOnline: c.isOnline, requiresRoom: c.requiresRoom }))}
-          rooms={rooms.map((r) => ({ id: r.id, name: `${r.name} (${r.campus.name})`, campusId: r.campusId }))}
-          candidates={quickCandidates}
-          sessionOptions={quickRescheduleSessionOptions}
-          scheduleUrl={`/api/admin/students/${encodeURIComponent(studentId)}/quick-appointment`}
-          returnHash="#quick-schedule"
-          quickMode={quickMode}
-          quickSessionId={ticketSessionId}
-          ticketExecutionContext={
-            ticketExecutionContext &&
-            (ticketExecutionContext.actionType === "CREATE_SESSION" || ticketExecutionContext.actionType === "RESCHEDULE_SESSION")
-              ? {
-                  ticketId: ticketExecutionContext.ticketId,
-                  actionId: ticketExecutionContext.actionId,
-                  actionType: ticketExecutionContext.actionType,
-                  sourceSessionId: ticketExecutionContext.sourceSessionId,
-                  returnHref: ticketExecutionContext.returnHref,
-                }
-              : null
-          }
-          warning={quickPackageWarn}
-          labels={{
-            title: tl(lang, "Quick Schedule"),
-            open: tl(lang, "Open Modal"),
-            mode: tl(lang, "Mode"),
-            modeCreate: tl(lang, "Create New Sessions"),
-            modeReschedule: tl(lang, "Reschedule Existing Session"),
-            course: tl(lang, "Course"),
-            subject: tl(lang, "Subject"),
-            level: tl(lang, "Level (optional)"),
-            campus: tl(lang, "Campus"),
-            room: tl(lang, "Room"),
-            roomOptional: tl(lang, "optional"),
-            start: tl(lang, "Start"),
-            newStart: tl(lang, "New Start"),
-            duration: tl(lang, "Duration (minutes)"),
-            newDuration: tl(lang, "New Duration (minutes)"),
-            find: tl(lang, "Find Available Teachers"),
-            close: tl(lang, "Close"),
-            teacher: tl(lang, "Teacher"),
-            status: tl(lang, "Status"),
-            action: tl(lang, "Action"),
-            available: tl(lang, "Available"),
-            preview: tl(lang, "Preview"),
-            previewTitle: tl(lang, "Preview Result"),
-            repeatWeeks: tl(lang, "Repeat Weeks"),
-            onConflict: tl(lang, "On Conflict"),
-            rejectImmediately: tl(lang, "Reject Immediately"),
-            skipConflicts: tl(lang, "Skip Conflicts"),
-            targetSession: tl(lang, "Target Session"),
-            targetScope: tl(lang, "Reschedule Scope"),
-            thisSessionOnly: tl(lang, "This Session Only"),
-            futureSessions: tl(lang, "This + Future Sessions"),
-            noTeachers: tl(lang, "No eligible teachers found."),
-            chooseHint: tl(lang, "Choose subject, campus, room and time to match teachers."),
-            schedule: tl(lang, "Schedule"),
-            roomRequiredOffline: tl(lang, "Room is required for this campus."),
-          }}
-        />
+        {quickForm}
       </details>
+      )}
 
-      <div id="edit-student" style={{ display: "grid", gap: 8 }}>
-        {sectionReturnBar(lang, {
+      {(showProfile) && (
+      <div style={{ display: "grid", gap: 8 }}>
+        {legacy && sectionReturnBar(lang, {
           hint: t(lang, "Use student editing after you finish queue work, then jump back to packages or attendance if needed.", "建议在队列型工作处理完后再编辑学生资料，改完可直接回课包或点名。"),
           links: [
             { href: "#packages", label: tl(lang, "Packages") },
@@ -4643,6 +4804,7 @@ export default async function StudentDetailPage({
           returnHash="#edit-student"
         />
       </div>
+      )}
       </>
       ) : null}
       </div>
