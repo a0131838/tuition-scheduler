@@ -1,3 +1,4 @@
+import { studentTimeConflict, studentTimeError } from "@/lib/student-time-guard";
 import { roomReservationConflict } from "@/lib/room-reservation-conflict";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -51,10 +52,13 @@ async function findConflictForSession(opts: {
   roomId: string | null;
   startAt: Date;
   endAt: Date;
+  studentIds: string[];
   schedulingStudentId?: string | null;
 }) {
   const { db = prisma, classId, teacherId, roomId, startAt, endAt, schedulingStudentId } = opts;
 
+  const occupied = await studentTimeConflict(db, opts.studentIds, {startAt, endAt});
+  if (occupied) return occupied;
   const availErr = await checkTeacherAvailability(db, teacherId, startAt, endAt);
   if (availErr) return availErr;
 
@@ -243,6 +247,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       roomId: cls.roomId ?? null,
       startAt,
       endAt,
+      studentIds: expectedStudentIds,
       schedulingStudentId: cls.capacity === 1 ? studentId : null,
     });
 
@@ -281,6 +286,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           roomId: cls.roomId ?? null,
           startAt,
           endAt,
+          studentIds: expectedStudentIds,
           schedulingStudentId: cls.capacity === 1 ? studentId : null,
         });
         if (conflictNow) return { ok: false as const, reason: conflictNow, code: "CONFLICT" as const };
@@ -297,6 +303,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
     ).catch((error) => {
+      const message = studentTimeError(error);
+      if (message) return { ok:false as const, reason:message, code:"CONFLICT" as const };
       if (isSessionDuplicateError(error)) return { ok: false as const, reason: "Session already exists at this time", code: "CONFLICT" as const };
       throw error;
     });
@@ -333,6 +341,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
               roomId: cls.roomId ?? null,
               startAt: row.startAt,
               endAt: row.endAt,
+              studentIds: expectedStudentIds,
               schedulingStudentId: cls.capacity === 1 ? studentId : null,
             });
             if (conflictNow) {
@@ -353,6 +362,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       );
       created = plannedRows.length;
     } catch (error) {
+      const message = studentTimeError(error);
+      if (message) return bad(message, 409);
       if (error instanceof GenerateWeeklyConflictError) {
         const code =
           error.message.includes("invoice approval") || error.message.includes("blocked")

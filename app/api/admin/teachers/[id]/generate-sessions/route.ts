@@ -1,3 +1,4 @@
+import { studentTimeConflict, studentTimeError } from "@/lib/student-time-guard";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
@@ -173,6 +174,8 @@ async function computeGenerationPlan(teacherId: string, startDate: string, endDa
       continue;
     }
 
+    const occupied = await studentTimeConflict(prisma, [occ.studentId], occ);
+    if (occupied) { conflicts.push({occ, reason:occupied}); continue; }
     toCreate.push(occ);
   }
 
@@ -180,6 +183,8 @@ async function computeGenerationPlan(teacherId: string, startDate: string, endDa
 }
 
 async function validateOccurrence(db: DbClient, occ: Occurrence) {
+  const occupied = await studentTimeConflict(db, [occ.studentId], occ);
+  if (occupied) return occupied;
   const packageDecision = await getSchedulablePackageDecision(db, {
     studentId: occ.studentId,
     courseId: occ.courseId,
@@ -287,6 +292,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
     ).catch((error) => {
+      const message = studentTimeError(error);
+      if (message) return {ok:false as const, reason:message};
       if (isSessionDuplicateError(error)) return { ok: false as const, reason: "Duplicate session" };
       throw error;
     });

@@ -1,3 +1,4 @@
+import { withStudentTimeCheck, studentTimeError } from "@/lib/student-time-guard";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
 import { recordSchedulingChange } from "@/lib/scheduling-change-history";
@@ -35,11 +36,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   });
   if (!enrolled) return bad("Student not enrolled in this class", 409);
 
-  const updated = await prisma.session.update({
-    where: { id: sessionId },
-    data: { studentId },
-    include: { student: { select: { id: true, name: true } } },
-  });
+  let updated;
+  try {
+    updated = await withStudentTimeCheck([studentId], session, tx => tx.session.update({
+      where: { id: sessionId, classId, startAt: session.startAt, endAt: session.endAt, studentId: session.studentId },
+      data: { studentId },
+      include: { student: { select: { id: true, name: true } } },
+    }), [sessionId]);
+  } catch (error) {
+    const message = studentTimeError(error);
+    if (message) return bad(message, 409);
+    if ((error as {code?:string}).code === "P2025") return bad("课次已变化，请刷新", 409);
+    throw error;
+  }
 
   await recordSchedulingChange(prisma, {
     actor,

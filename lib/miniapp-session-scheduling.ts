@@ -336,11 +336,11 @@ async function validateScheduling(db: DbClient, input: SchedulingInput) {
   }
 
   const teacherAppointment = await db.appointment.findFirst({
-    where: { teacherId, startAt: { lt: endAt }, endAt: { gt: input.startAt } },
+    where: { OR: [{teacherId}, {studentId:{in:studentIds}}], startAt: { lt: endAt }, endAt: { gt: input.startAt } },
     select: { id: true },
   });
   if (teacherAppointment) {
-    throw new MiniappSchedulingError("老师与已有预约时间冲突。", 409, "APPOINTMENT_CONFLICT");
+    throw new MiniappSchedulingError("老师或学生与已有预约时间冲突。", 409, "APPOINTMENT_CONFLICT");
   }
 
   if (roomId) {
@@ -528,6 +528,7 @@ export async function applyMiniappSessionReschedulingBatch(
       return { rows, writtenSessionIds, noticeIds, completedCoordinationTickets, preview: { action: "reschedule", actionLabel: "整批修改课程", commandCount: rows.length, rows: rows.map((row) => row.preview) } };
     }, { maxWait: 5000, timeout: 60000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   } catch (error) {
+    if ((error as {code?:string})?.code === "P2034") throw new MiniappSchedulingError("课表已变化，请刷新重试", 409, "STALE_RESCHEDULE");
     if (error instanceof StaleRescheduleError) throw new MiniappSchedulingError(error.message, 409, "STALE_RESCHEDULE");
     if (isSessionDuplicateError(error)) throw new MiniappSchedulingError("同一课程在该时间已经存在。", 409, "DUPLICATE");
     throw error;
@@ -645,9 +646,10 @@ export async function applyMiniappSessionScheduling(
         }
         return { ...checked, writtenSessionId, noticeIds, completedCoordinationTickets };
       },
-      { maxWait: 5000, timeout: 20000 }
+      { maxWait: 5000, timeout: 20000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
     );
   } catch (error) {
+    if ((error as {code?:string})?.code === "P2034") throw new MiniappSchedulingError("课表已变化，请刷新重试", 409, "STALE_RESCHEDULE");
     if (error instanceof StaleRescheduleError) throw new MiniappSchedulingError(error.message, 409, "STALE_RESCHEDULE");
     if (isSessionDuplicateError(error)) {
       throw new MiniappSchedulingError("同一课程在该时间已经存在。", 409, "DUPLICATE");
@@ -804,6 +806,7 @@ export async function applyMiniappSessionSeries(
       return { sessionIds, checkedRows, completedCoordinationTickets };
     }, { maxWait: 5000, timeout: 30000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   } catch (error) {
+    if ((error as {code?:string})?.code === "P2034") throw new MiniappSchedulingError("课表已变化，请刷新重试", 409, "SCHEDULE_CHANGED");
     if (isSessionDuplicateError(error)) throw new MiniappSchedulingError("连续排课中存在重复课程。", 409, "DUPLICATE");
     throw error;
   }

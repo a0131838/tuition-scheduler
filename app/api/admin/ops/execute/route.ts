@@ -1,6 +1,7 @@
+import { checkStudentMoves, StudentTimeError, studentTimeError, withStudentTimeCheck, studentTimeConflict } from "@/lib/student-time-guard";
 import { AttendanceStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { updateSessionTimeWithNotice } from "@/lib/reschedule-notices";
+import { StaleRescheduleError, updateSessionTimeWithNotice } from "@/lib/reschedule-notices";
 import { isStrictSuperAdmin, requireAdmin } from "@/lib/auth";
 import { getOrCreateOneOnOneClassForStudent } from "@/lib/oneOnOne";
 import { findStudentCourseEnrollment, formatEnrollmentConflict } from "@/lib/enrollment-conflict";
@@ -530,6 +531,9 @@ async function validateStudentQuickScheduleRow(
     }
   }
 
+  if (!reason && await db.appointment.findFirst({
+    where: {studentId, startAt: {lt:endAt}, endAt: {gt:startAt}}, select: {id:true},
+  })) reason = "学生在该时段已有预约 / Student has an appointment";
   if (!reason) {
     const teacherApptConflict = await db.appointment.findFirst({
       where: { teacherId, startAt: { lt: endAt }, endAt: { gt: startAt } },
@@ -611,6 +615,8 @@ async function previewClassSessionCreate(payload: Record<string, unknown>) {
 
   const expectedStudentIds =
     cls.capacity === 1 ? [studentId] : Array.from(new Set(cls.enrollments.map((e) => e.studentId).filter(Boolean)));
+  const occupied = await studentTimeConflict(prisma, expectedStudentIds, {startAt, endAt});
+  if (occupied) return {error:occupied,status:409};
   const requiredHoursMinutes = cls.capacity === 1 ? durationMin : 1;
   for (const sid of expectedStudentIds) {
     const packageDecision = await getSchedulablePackageDecision(prisma, {
@@ -671,15 +677,18 @@ async function applyClassSessionCreate(payload: Record<string, unknown>, maxAffe
   const durationMin = Number(payload.durationMin ?? 60);
   const studentId = String(payload.studentId ?? "").trim();
   const endAt = new Date(startAt.getTime() + durationMin * 60 * 1000);
-  const cls = await prisma.class.findUnique({ where: { id: classId }, select: { capacity: true, teacherId: true } });
+  const cls = await prisma.class.findUnique({ where: { id: classId }, select: { capacity: true, teacherId: true, enrollments: { select: { studentId: true } } } });
   if (!cls) return { error: "Class not found", status: 404 as const };
 
   let created;
   try {
-    created = await prisma.session.create({
+    const students = cls.capacity === 1 ? [studentId] : cls.enrollments.map(e => e.studentId);
+    created = await withStudentTimeCheck(students, {startAt, endAt}, tx => tx.session.create({
       data: { classId, startAt, endAt, studentId: cls.capacity === 1 ? studentId : null },
-    });
+    }));
   } catch (error) {
+    const message = studentTimeError(error);
+    if (message) return {error:message,status:409 as const};
     if (isSessionDuplicateError(error)) return { error: "Session already exists at this time", status: 409 as const };
     throw error;
   }
@@ -757,6 +766,9 @@ async function previewClassSessionReschedule(payload: Record<string, unknown>) {
     const endAt = new Date(startAt.getTime() + durationMin * 60 * 1000);
     return { session: s, startAt, endAt };
   });
+
+  const studentConflict = await checkStudentMoves(prisma, classId, planned);
+  if (studentConflict) return { error: studentConflict, status: 409 };
 
   for (const item of planned) {
     const s = item.session;
@@ -884,13 +896,21 @@ async function applyClassSessionReschedule(payload: Record<string, unknown>, max
     return { session: s, startAt, endAt };
   });
 
-  await prisma.$transaction(async tx => {
-    for (const item of planned) await updateSessionTimeWithNotice(tx, {
-      sessionId: item.session.id, before: item.session,
-      after: { startAt: item.startAt, endAt: item.endAt }, actor,
-    });
-  }, { timeout: 30_000 });
-
+  try {
+    await prisma.$transaction(async tx => {
+      const conflict = await checkStudentMoves(tx, classId, planned);
+      if (conflict) throw new StudentTimeError(conflict);
+      for (const item of planned) await updateSessionTimeWithNotice(tx, {
+        sessionId: item.session.id, before: item.session,
+        after: { startAt: item.startAt, endAt: item.endAt }, actor,
+      });
+    }, { timeout: 30_000, isolationLevel: "Serializable" });
+  } catch (error) {
+    if (error instanceof StaleRescheduleError) return { error: error.message, status: 409 as const };
+    const message = studentTimeError(error);
+    if (message) return { error: message, status: 409 as const };
+    throw error;
+  }
   const postRows = await prisma.session.findMany({
     where: { id: { in: planned.map((item) => item.session.id) } },
     select: { id: true, startAt: true, endAt: true },
@@ -1107,6 +1127,8 @@ async function applyStudentQuickSchedule(payload: Record<string, unknown>, maxAf
       );
       createdRows.push(...txCreatedRows);
     } catch (error) {
+      const message = studentTimeError(error);
+      if (message) return {error:message, status:409 as const};
       if (error instanceof StudentQuickScheduleConflictError) return { error: error.message, status: error.status };
       if (isSessionDuplicateError(error)) return { error: "Session already exists at this time", status: 409 as const };
       throw error;
@@ -1147,6 +1169,8 @@ async function applyStudentQuickSchedule(payload: Record<string, unknown>, maxAf
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
     ).catch((error) => {
+      const message = studentTimeError(error);
+      if (message) return {ok:false as const, reason:message};
       if (isSessionDuplicateError(error)) return { ok: false as const, reason: "Session already exists at this time" };
       throw error;
     });

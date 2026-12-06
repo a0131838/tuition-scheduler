@@ -219,10 +219,10 @@ async function validate(db: DbClient, input: TicketNewSessionInput) {
     throw new TicketNewSessionError("老师与其他课程时间冲突。", 409, "TEACHER_CONFLICT");
   }
   const appointment = await db.appointment.findFirst({
-    where: { teacherId: teacher.id, startAt: { lt: endAt }, endAt: { gt: input.startAt } },
+    where: { OR: [{teacherId:teacher.id},{studentId:student.id}], startAt: { lt: endAt }, endAt: { gt: input.startAt } },
     select: { id: true },
   });
-  if (appointment) throw new TicketNewSessionError("老师与已有预约时间冲突。", 409, "APPOINTMENT_CONFLICT");
+  if (appointment) throw new TicketNewSessionError("老师或学生与已有预约时间冲突。", 409, "APPOINTMENT_CONFLICT");
 
   if (room) {
     const external=await roomReservationConflict(db,room.id,input.startAt,endAt);if(external)throw new TicketNewSessionError(external,409,"ROOM_RESERVED");
@@ -573,6 +573,7 @@ export async function applyTicketNewSession(input: TicketNewSessionInput, actor:
       };
     }, { maxWait: 5000, timeout: 20000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   } catch (error) {
+    if ((error as {code?:string})?.code === "P2034") throw new TicketNewSessionError("课表已变化，请刷新重试", 409, "SCHEDULE_CHANGED");
     if (isSessionDuplicateError(error)) throw new TicketNewSessionError("同一课程在该时间已经存在。", 409, "DUPLICATE");
     throw error;
   }

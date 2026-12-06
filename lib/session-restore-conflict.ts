@@ -17,9 +17,9 @@ export async function assertSessionCanRestore(tx: Prisma.TransactionClient, sess
     ?? (session.class.roomId ? pickTeacherSessionConflict(overlaps.filter((row) => row.class.roomId === session.class.roomId)) : null);
   if (conflict) throw new Error(`Cannot restore: time is occupied / 无法恢复，时段已占用: ${formatBusinessDateTime(conflict.startAt)}; ${conflict.id}`);
   const appointment = await tx.appointment.findFirst({ where: {
-    teacherId, startAt: { lt: session.endAt }, endAt: { gt: session.startAt },
+    OR: [{ teacherId }, { studentId }], startAt: { lt: session.endAt }, endAt: { gt: session.startAt },
   } });
-  if (appointment) throw new Error("Cannot restore: teacher has an appointment / 无法恢复，老师已有预约");
+  if (appointment) throw new Error("Cannot restore: teacher or student has an appointment / 无法恢复，老师或学生已有预约");
   if (!bypassAvailability) {
     const reason = await checkTeacherSchedulingAvailability(tx, teacherId, session.startAt, session.endAt);
     if (reason) throw new Error(reason);

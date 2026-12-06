@@ -1,3 +1,4 @@
+import { checkStudentMoves, StudentTimeError, studentTimeError } from "@/lib/student-time-guard";
 import { roomReservationConflict } from "@/lib/room-reservation-conflict";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
@@ -99,6 +100,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const endAt = new Date(startAt.getTime() + durationMin * 60 * 1000);
     return { session: s, startAt, endAt };
   });
+
+  const studentConflict = await checkStudentMoves(prisma, classId, planned);
+  if (studentConflict) return bad(studentConflict, 409, { code: "STUDENT_CONFLICT" });
 
   for (const item of planned) {
     const s = item.session;
@@ -226,6 +230,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   let noticeIds: string[];
   try {
     noticeIds = await prisma.$transaction(async (tx) => {
+      const conflict = await checkStudentMoves(tx, classId, planned);
+      if (conflict) throw new StudentTimeError(conflict);
       const ids: string[] = [];
       for (const item of planned) {
         const notice = await updateSessionTimeWithNotice(tx, {
@@ -260,8 +266,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         });
       }
       return ids;
-    }, { timeout: 30_000 });
+    }, { timeout: 30_000, isolationLevel: "Serializable" });
   } catch (error) {
+    const message = studentTimeError(error);
+    if (message) return bad(message, 409, { code: "STUDENT_CONFLICT" });
     if (error instanceof StaleRescheduleError) return bad(error.message, 409);
     if (error instanceof TicketSchedulingActionContextError) {
       return bad(error.message, 409, { code: "TICKET_ACTION_CONTEXT" });

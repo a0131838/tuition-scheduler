@@ -1,5 +1,12 @@
 # RELEASE BOARD
 
+## 2026-12-06-r532
+
+- Release ID: `2026-12-06-r532`
+- Reject overlapping student lessons and appointments during single and batch rescheduling. Recheck within the write transaction and guard related creation paths.
+- Verified with production build, backend suite, isolated HTTP concurrency and schedule notice tests. Baseline exception and rollback in `docs/tasks/TASK-20261206-student-time-conflicts.md`.
+- Previous production commit: `62f7b045`.
+
 ## 2026-12-06-r531
 
 - Release ID: `2026-12-06-r531`

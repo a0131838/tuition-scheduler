@@ -5,7 +5,7 @@ import { coursePackageAccessibleByStudent } from "@/lib/package-sharing";
 import { pickTeacherSessionConflict } from "@/lib/session-conflict";
 import { getSchedulablePackageDecision } from "@/lib/scheduling-package";
 import { formatBusinessDateTime } from "@/lib/date-only";
-import { isSessionDuplicateError } from "@/lib/session-unique";
+import { studentTimeConflict, studentTimeError, withStudentTimeCheck } from "@/lib/student-time-guard";
 
 function bad(message: string, status = 400, extra?: Record<string, unknown>) {
   return Response.json({ ok: false, message, ...(extra ?? {}) }, { status });
@@ -73,40 +73,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string; re
     return bad(`Teacher conflict with appointment ${fmt(teacherAppt.startAt)} - ${fmt(teacherAppt.endAt)}`, 409);
   }
 
-  const studentAppt = await prisma.appointment.findFirst({
-    where: { studentId: reqRow.studentId, startAt: { lt: reqRow.endAt }, endAt: { gt: reqRow.startAt } },
-    select: { id: true, startAt: true, endAt: true },
-  });
-  if (studentAppt) {
-    return bad(`Student conflict with appointment ${fmt(studentAppt.startAt)} - ${fmt(studentAppt.endAt)}`, 409);
-  }
-
-  const studentSessionConflicts = await prisma.session.findMany({
-    where: {
-      startAt: { lt: reqRow.endAt },
-      endAt: { gt: reqRow.startAt },
-      class: { enrollments: { some: { studentId: reqRow.studentId } } },
-    },
-    select: {
-      id: true,
-      classId: true,
-      studentId: true,
-      class: { select: { capacity: true, oneOnOneStudentId: true } },
-      attendances: {
-        select: {
-          studentId: true,
-          status: true,
-          excusedCharge: true,
-          deductedMinutes: true,
-          deductedCount: true,
-        },
-      },
-    },
-  });
-  const studentSessionConflict = pickTeacherSessionConflict(studentSessionConflicts, reqRow.studentId);
-  if (studentSessionConflict) {
-    return bad(`Student conflict with session ${studentSessionConflict.id} (class ${studentSessionConflict.classId})`, 409);
-  }
+  const conflict = await studentTimeConflict(prisma, [reqRow.studentId], reqRow);
+  if (conflict) return bad(conflict, 409);
 
   const candidateClasses = await prisma.class.findMany({
     where: {
@@ -209,52 +177,38 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string; re
     });
   }
 
-  await prisma.enrollment.upsert({
-    where: { classId_studentId: { classId: oneOnOneClass.id, studentId: reqRow.studentId } },
-    update: {},
-    create: { classId: oneOnOneClass.id, studentId: reqRow.studentId },
-  });
-
-  const dupSession = await prisma.session.findFirst({
-    where: { classId: oneOnOneClass.id, startAt: reqRow.startAt, endAt: reqRow.endAt },
-    select: { id: true },
-  });
-  const sessionId =
-    dupSession?.id ??
-    (
-      await prisma.session
-        .create({
-          data: {
-            classId: oneOnOneClass.id,
-            startAt: reqRow.startAt,
-            endAt: reqRow.endAt,
-            studentId: reqRow.studentId,
-            teacherId: reqRow.teacherId === oneOnOneClass.teacherId ? null : reqRow.teacherId,
-          },
-          select: { id: true },
-        })
-        .catch(async (error) => {
-          if (!isSessionDuplicateError(error)) throw error;
-          const existing = await prisma.session.findFirst({
-            where: { classId: oneOnOneClass.id, startAt: reqRow.startAt, endAt: reqRow.endAt },
-            select: { id: true },
-          });
-          if (!existing) throw error;
-          return existing;
-        })
-    ).id;
-
-  await prisma.studentBookingRequest.update({
-    where: { id: requestId },
-    data: {
-      status: "APPROVED",
-      reviewedAt: new Date(),
-      reviewedBy: admin.name,
-      adminNote: note || `Approved by admin ${admin.name}: session created directly`,
-      appointmentId: null,
-      sessionId,
-    },
-  });
-
-  return Response.json({ ok: true, sessionId }, { status: 201 });
+  const target = oneOnOneClass;
+  try {
+    const sessionId = await withStudentTimeCheck([reqRow.studentId], reqRow, async tx => {
+      await tx.enrollment.upsert({
+        where: { classId_studentId: { classId: target.id, studentId: reqRow.studentId } },
+        update: {},
+        create: { classId: target.id, studentId: reqRow.studentId },
+      });
+      const session = await tx.session.create({
+        data: {
+          classId: target.id, startAt: reqRow.startAt, endAt: reqRow.endAt,
+          studentId: reqRow.studentId,
+          teacherId: reqRow.teacherId === target.teacherId ? null : reqRow.teacherId,
+        },
+        select: { id: true },
+      });
+      await tx.studentBookingRequest.update({
+        where: { id: requestId, status: "PENDING", studentId: reqRow.studentId, teacherId: reqRow.teacherId,
+          startAt: reqRow.startAt, endAt: reqRow.endAt },
+        data: {
+          status: "APPROVED", reviewedAt: new Date(), reviewedBy: admin.name,
+          adminNote: note || `Approved by admin ${admin.name}: session created directly`,
+          appointmentId: null, sessionId: session.id,
+        },
+      });
+      return session.id;
+    });
+    return Response.json({ ok: true, sessionId }, { status: 201 });
+  } catch (error) {
+    const message = studentTimeError(error);
+    if (message) return bad(message, 409);
+    if (["P2002","P2025"].includes((error as {code?:string}).code ?? "")) return bad("预约或排课已变化，请刷新核对", 409);
+    throw error;
+  }
 }

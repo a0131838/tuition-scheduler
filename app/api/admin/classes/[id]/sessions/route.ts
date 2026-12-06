@@ -1,3 +1,4 @@
+import { withStudentTimeCheck, studentTimeError } from "@/lib/student-time-guard";
 import { roomReservationConflict } from "@/lib/room-reservation-conflict";
 import {deleteEmptySession} from '@/lib/session-deletion';
 import {requireSessionDeletionActor} from '@/lib/session-deletion-auth';
@@ -247,11 +248,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
   let created;
   try {
-    created = await prisma.session.create({
+    created = await withStudentTimeCheck(expectedStudentIds, {startAt, endAt}, tx => tx.session.create({
       data: { classId, startAt, endAt, studentId: cls.capacity === 1 ? studentId : null },
       include: { teacher: { select: { id: true, name: true } }, student: { select: { id: true, name: true } } },
-    });
+    }));
   } catch (error) {
+    const message = studentTimeError(error);
+    if (message) return bad(message, 409, {code:"STUDENT_CONFLICT"});
     if (isSessionDuplicateError(error)) return bad("Session already exists at this time", 409, { code: "CONFLICT" });
     throw error;
   }

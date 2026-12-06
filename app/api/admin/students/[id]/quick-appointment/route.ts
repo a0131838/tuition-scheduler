@@ -1,3 +1,4 @@
+import { studentTimeError } from "@/lib/student-time-guard";
 import { roomReservationConflict } from "@/lib/room-reservation-conflict";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -190,6 +191,9 @@ async function validateQuickScheduleRow(
     if (teacherSessionConflict) reason = `Teacher conflict: ${formatSessionConflictLabel(teacherSessionConflict)}`;
   }
 
+  if (!reason && await db.appointment.findFirst({
+    where: {studentId, startAt: {lt:endAt}, endAt: {gt:startAt}}, select: {id:true},
+  })) reason = "学生在该时段已有预约 / Student has an appointment";
   if (!reason) {
     const teacherApptConflict = await db.appointment.findFirst({
       where: {
@@ -493,6 +497,8 @@ async function schedule(req: Request, { params }: { params: Promise<{ id: string
         created += createdRows.length;
         rows.push(...createdRows);
       } catch (error) {
+        const message = studentTimeError(error);
+        if (message) return bad(message, 409);
         if (error instanceof QuickScheduleConflictError) return bad(error.message, error.status);
         if (error instanceof TicketSchedulingActionContextError) {
           return bad(error.message, 409, { code: "TICKET_ACTION_CONTEXT" });
@@ -533,6 +539,8 @@ async function schedule(req: Request, { params }: { params: Promise<{ id: string
           },
         });
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch((error) => {
+        const message = studentTimeError(error);
+        if (message) return { createdRows: [], skippedReasons: [message] };
         if (isSessionDuplicateError(error)) {
           return { createdRows: [], skippedReasons: ["Session already exists at this time"] };
         }

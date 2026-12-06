@@ -1,3 +1,4 @@
+import { withStudentTimeCheck, studentTimeError } from "@/lib/student-time-guard";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
 import { pickTeacherSessionConflict } from "@/lib/session-conflict";
@@ -101,9 +102,16 @@ export async function POST(req: Request) {
     return bad(`Teacher conflict with appointment ${timeLabel}`, 409, { code: "TIME_CONFLICT" });
   }
 
-  const created = await prisma.appointment.create({
-    data: { teacherId, studentId, startAt, endAt, mode: "OFFLINE" },
-  });
+  let created;
+  try {
+    created = await withStudentTimeCheck([studentId], {startAt, endAt}, tx => tx.appointment.create({
+      data: { teacherId, studentId, startAt, endAt, mode: "OFFLINE" },
+    }));
+  } catch (error) {
+    const message = studentTimeError(error);
+    if (message) return bad(message, 409, {code:"TIME_CONFLICT"});
+    throw error;
+  }
 
   return Response.json(
     {
