@@ -2822,26 +2822,27 @@ export default async function StudentDetailPage({
         {att?.excusedCharge && <strong>{tl(lang,"Charged")}</strong>}
         {canMove && <a href={workspaceHref("calendar-tools",monthDate,{...timing,quickMode:"reschedule",ticketSessionId:s.id})}>{t(lang,"Change time","修改上课时间")}</a>}
         {lessonActions(s)}
-        {canMove && <details><summary>{tl(lang,"Change Teacher")}</summary>
+        {canMove && s.studentId === studentId && (
           <SessionReplaceTeacherClient
             studentId={studentId}
             sessionId={s.id}
             teachers={teachers
-              .filter((tch) => canTeachSubject(tch, s.class.subjectId))
+              .filter((tch) => tch.id !== (s.teacherId ?? s.class.teacherId) && canTeachSubject(tch, s.class.subjectId))
               .map((tch) => ({ id: tch.id, name: tch.name }))}
             labels={{
-              changeTeacher: tl(lang, "Change Teacher"),
+              changeTeacher: t(lang, "Change teacher only", "只换本节老师"),
               selectTeacher: tl(lang, "Select teacher"),
               reasonOptional: tl(lang, "Reason (optional)"),
-              replaceTeacher: tl(lang, "Replace Teacher"),
+              replaceTeacher: t(lang, "Confirm teacher change", "确认更换老师"),
               ok: tl(lang, "OK"),
               error: tl(lang, "Error"),
             }}
+            currentTeacher={s.teacher?.name ?? s.class.teacher.name}
             returnHash="#calendar-tools"
             initialTeacherId=""
             ticketExecutionContext={null}
           />
-        </details>}
+        )}
         <a href={workspaceHref("calendar-tools",monthDate,{...timing,quickSubjectId:s.class.subjectId??"",quickCampusId:s.class.campusId,quickRoomId:s.class.roomId??"",quickLevelId:s.class.levelId??""})}>{tl(lang,"Add Another Course")}</a>
       </>
     };

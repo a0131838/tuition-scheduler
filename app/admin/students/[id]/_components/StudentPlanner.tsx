@@ -311,7 +311,9 @@ export default function StudentPlanner({
       <dialog
         className={styles.drawer}
         ref={panel}
-        onClose={() => setSelected("")}
+        onClose={(event) => {
+          if (event.target === event.currentTarget) setSelected("");
+        }}
         aria-label={tr("Lesson", "课次详情")}
       >
         {active && (

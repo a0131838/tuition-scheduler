@@ -191,6 +191,44 @@ async function run() {
       'ALTER TABLE "AuditLog" DROP CONSTRAINT fail_test_audit',
     );
   }
+  // A shared class roster is not the participant list of each individual slot.
+  const peer = await db.student.create({ data: { name: "Peer" } });
+  const shared = await db.class.update({
+    where: { id: original.id },
+    data: {
+      oneOnOneStudentId: null,
+      enrollments: { create: { studentId: peer.id } },
+    },
+  });
+  const peerLesson = await db.session.create({
+    data: {
+      classId: shared.id,
+      studentId: peer.id,
+      startAt: new Date(+startAt + 7200000),
+      endAt: new Date(+endAt + 7200000),
+    },
+  });
+  await opts();
+  await assert.rejects(adjustmentOptions(id, peer.id), /学生归属/);
+  await db.session.update({ where: { id }, data: { studentId: null } });
+  await assert.rejects(opts(), /学生归属/);
+  await db.session.update({ where: { id }, data: { studentId } });
+  await db.class.update({
+    where: { id: shared.id },
+    data: { oneOnOneStudentId: peer.id },
+  });
+  await assert.rejects(opts(), /学生归属/);
+  await db.class.update({
+    where: { id: shared.id },
+    data: { oneOnOneStudentId: null, capacity: 2 },
+  });
+  await assert.rejects(opts(), /一对一/);
+  await db.class.update({ where: { id: shared.id }, data: { capacity: 1 } });
+  const foreignMark = await db.attendance.create({
+    data: { studentId: peer.id, sessionId: id, status: "UNMARKED" },
+  });
+  await assert.rejects(opts(), /考勤/);
+  await db.attendance.delete({ where: { id: foreignMark.id } });
   for (let mask = 1; mask <= 7; mask++) {
     const input = await edit(mask);
     const check = await adjustLesson(id, input, actor);
@@ -211,7 +249,15 @@ async function run() {
     );
     assert.deepEqual(
       await db.class.findUnique({ where: { id: original.id } }),
-      original,
+      shared,
+    );
+    assert.deepEqual(
+      await db.session.findUnique({ where: { id: peerLesson.id } }),
+      peerLesson,
+    );
+    assert.equal(
+      await db.enrollment.count({ where: { classId: shared.id } }),
+      2,
     );
     assert.deepEqual(
       await db.coursePackage.findUnique({ where: { id: pkg.id } }),

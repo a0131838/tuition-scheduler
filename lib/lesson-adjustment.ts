@@ -90,19 +90,28 @@ async function context(db: Db, id: string, studentId: string) {
   });
   ensure(lesson, "课次不存在");
   const c = lesson.class;
+  ensure(c.capacity === 1, "仅可调整一对一课次");
+  // Legacy one-to-one classes can be reused across unrelated time slots.
+  // Only accept a shared roster when this session explicitly names an enrolled
+  // student and the class has no dedicated owner. Never infer from attendance.
+  const sharedSlot =
+    c.oneOnOneStudentId === null &&
+    lesson.studentId === studentId &&
+    c.enrollments.some((e) => e.studentId === studentId);
   const owners = [
     lesson.studentId,
     c.oneOnOneStudentId,
     ...c.enrollments.map((e) => e.studentId),
   ].filter(Boolean);
   ensure(
-    c.capacity === 1 &&
-      owners.length &&
-      owners.every((v) => v === studentId) &&
-      c.subject &&
+    sharedSlot || (owners.length > 0 && owners.every((v) => v === studentId)),
+    "课次与班级的学生信息不一致或不完整，请先核对学生归属",
+  );
+  ensure(
+    c.subject &&
       c.subject.courseId === c.courseId &&
       (!c.level || c.level.subjectId === c.subjectId),
-    "仅支持归属明确的一对一课次",
+    "课程、科目或级别不匹配，请先核对班级设置",
   );
   ensure(
     lesson.startAt > new Date() && lesson.endAt > lesson.startAt,

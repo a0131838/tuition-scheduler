@@ -14,6 +14,7 @@ export default function SessionReplaceTeacherClient({
   labels,
   returnHash,
   initialTeacherId,
+  currentTeacher,
   ticketExecutionContext,
 }: {
   studentId: string;
@@ -29,6 +30,7 @@ export default function SessionReplaceTeacherClient({
   };
   returnHash?: string;
   initialTeacherId?: string;
+  currentTeacher?: string;
   ticketExecutionContext?: {
     ticketId: string;
     actionId: string;
@@ -41,22 +43,38 @@ export default function SessionReplaceTeacherClient({
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
 
+  const [busy, setBusy] = useState(false);
+  const selected = teachers.find((teacher) => teacher.id === newTeacherId);
   async function submit() {
+    if (busy || !selected) return;
+    setBusy(true);
+    try {
+      await replace();
+    } catch {
+      setErr("未确认保存结果，请刷新课表核对 / Refresh to verify the teacher.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function replace() {
     setErr("");
     setMsg("");
     if (!newTeacherId) return;
 
-    const res = await fetch(`/api/admin/students/${encodeURIComponent(studentId)}/sessions/replace-teacher`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        sessionId,
-        newTeacherId,
-        reason,
-        ticketId: ticketExecutionContext?.ticketId,
-        ticketActionId: ticketExecutionContext?.actionId,
-      }),
-    });
+    const res = await fetch(
+      `/api/admin/students/${encodeURIComponent(studentId)}/sessions/replace-teacher`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId,
+          newTeacherId,
+          reason,
+          ticketId: ticketExecutionContext?.ticketId,
+          ticketActionId: ticketExecutionContext?.actionId,
+        }),
+      },
+    );
     const data = await res.json().catch(() => null);
     if (!res.ok || !data?.ok) {
       setErr(String(data?.message ?? "Replace teacher failed"));
@@ -69,6 +87,11 @@ export default function SessionReplaceTeacherClient({
       router.push(ticketExecutionContext.returnHref);
       return;
     }
+    if (currentTeacher) {
+      // Reload the saved schedule, including the header and teacher filters.
+      window.location.reload();
+      return;
+    }
     restoreStudentDetailHashAfterRefresh(returnHash);
     router.refresh();
   }
@@ -76,10 +99,24 @@ export default function SessionReplaceTeacherClient({
   return (
     <details>
       <summary style={{ cursor: "pointer" }}>{labels.changeTeacher}</summary>
-      {err ? <NoticeBanner type="error" title={labels.error} message={err} /> : null}
-      {msg ? <NoticeBanner type="success" title={labels.ok} message={msg} /> : null}
+      {err ? (
+        <NoticeBanner type="error" title={labels.error} message={err} />
+      ) : null}
+      {msg ? (
+        <NoticeBanner type="success" title={labels.ok} message={msg} />
+      ) : null}
       <div style={{ display: "grid", gap: 6, marginTop: 6 }}>
-        <select value={newTeacherId} onChange={(e) => setNewTeacherId(e.target.value)} style={{ minWidth: 200 }}>
+        <select
+          aria-label={labels.selectTeacher}
+          disabled={busy}
+          value={newTeacherId}
+          onChange={(e) => {
+            setNewTeacherId(e.target.value);
+            setMsg("");
+            setErr("");
+          }}
+          style={{ minWidth: 200 }}
+        >
           <option value="" disabled>
             {labels.selectTeacher}
           </option>
@@ -89,8 +126,21 @@ export default function SessionReplaceTeacherClient({
             </option>
           ))}
         </select>
-        <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder={labels.reasonOptional} />
-        <button type="button" onClick={submit} disabled={!newTeacherId}>
+        {currentTeacher && selected && (
+          <strong>
+            {currentTeacher} → {selected.name}
+          </strong>
+        )}
+        {currentTeacher && !teachers.length && (
+          <span>暂无其他可教本科目的老师 / No other qualified teachers</span>
+        )}
+        <input
+          disabled={busy}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder={labels.reasonOptional}
+        />
+        <button type="button" onClick={submit} disabled={busy || !selected}>
           {labels.replaceTeacher}
         </button>
       </div>

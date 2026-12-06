@@ -432,3 +432,21 @@
   button:disabled {
   opacity: 0.5;
 }
+
+.actions > details > summary {
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 8px 12px;
+  color: var(--ink);
+}
+.actions > details[open] > summary {
+  background: #e7f5f0;
+  color: var(--green);
+}
+.actions > details :is(select, input, button) {
+  width: 100%;
+  min-width: 0 !important;
+  box-sizing: border-box;
+  padding: 9px;
+}

@@ -1,5 +1,12 @@
 # CHANGELOG LIVE
 
+## 2026-12-06-r534
+
+- Release ID: `2026-12-06-r534`
+- Allow explicitly assigned one-to-one lessons on shared rosters to reach full adjustment checks. Simplify the teacher change drawer and refresh the calendar after saving.
+- Verification: production build, 185 backend tests, isolated adjustment integration and three Chrome teacher-change runs. No schema changes.
+- Notes: `docs/tasks/TASK-20261206-shared-roster-lesson.md`. Previous production commit: `145e2dfa`.
+
 ## 2026-12-06-r533
 
 - Release ID: `2026-12-06-r533`
