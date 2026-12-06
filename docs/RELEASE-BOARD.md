@@ -1,5 +1,12 @@
 # RELEASE BOARD
 
+## 2026-12-06-r531
+
+- Release ID: `2026-12-06-r531`
+- ADMIN pilot for single future one-to-one lesson edits from the student calendar. Preview, transactional recheck, scheduling audit and reminder invalidation. No schema changes.
+- Verification: isolated PostgreSQL adjustment and payroll tests, 185 backend tests and Chrome room edit.
+- Operating notes: `docs/tasks/TASK-20261206-lesson-adjustment.md`. Previous production commit: `2f82e9d7`.
+
 ## 2026-12-02-r530
 
 - Release ID: `2026-12-02-r530`

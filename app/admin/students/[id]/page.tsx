@@ -15,6 +15,8 @@ import NoticeBanner from "../../_components/NoticeBanner";
 import WorkflowSourceBanner from "../../_components/WorkflowSourceBanner";
 import ClassTypeBadge from "@/app/_components/ClassTypeBadge";
 import { courseEnrollmentConflictMessage } from "@/lib/enrollment-conflict";
+import AdjustLesson from "./_components/AdjustLesson";
+import { canAdjust } from "@/lib/lesson-adjustment";
 import SessionCancelRestoreClient from "./_components/SessionCancelRestoreClient";
 import StudentEditClient from "./_components/StudentEditClient";
 import SessionReplaceTeacherClient from "./_components/SessionReplaceTeacherClient";
@@ -1347,7 +1349,9 @@ export default async function StudentDetailPage({
 }) {
   const lang = await getLang();
   const { id: studentId } = await params;
-  const canOpenCare = await hasGeneralCareAccess(await getCurrentUser());
+  const viewer = await getCurrentUser();
+  const canOpenCare = await hasGeneralCareAccess(viewer);
+  const allowAdjustment = canAdjust(viewer);
   const sp = await searchParams;
 
   const courseId = sp?.courseId ?? "";
@@ -3970,6 +3974,9 @@ export default async function StudentDetailPage({
                             {tl(lang, "Cancelled")}
                           </span>
                           <div style={{ marginTop: 4 }}>
+                            {allowAdjustment && !cancelled && !ticketExecutionContext && s.class.capacity === 1 && s.class.subjectId && s.startAt > now && (
+                              <AdjustLesson id={s.id} studentId={studentId} />
+                            )}
                             <SessionCancelRestoreClient
                               studentId={studentId}
                               sessionId={s.id}
