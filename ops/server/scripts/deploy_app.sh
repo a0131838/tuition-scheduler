@@ -86,6 +86,10 @@ if ! fc-match "Noto Sans CJK SC" 2>/dev/null | grep -qi "NotoSansCJK"; then
   exit 1
 fi
 
+# Fail closed before changing runtime configuration, migrations or PM2.
+echo "Pre-deploy database snapshot: create, upload and verify (no pruning)"
+bash ops/server/scripts/backup_postgres_to_object_storage.sh "$ENV_FILE" --no-prune
+
 cat > .env <<EOF
 NODE_ENV=production
 NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL

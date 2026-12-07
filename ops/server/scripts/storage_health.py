@@ -25,6 +25,14 @@ def atomic_json(path, value):
     tmp.replace(path)
 
 
+FAILURE_LABELS = {
+    'create': '本地备份创建失败，请检查备份任务和磁盘 / Local backup creation failed',
+    'upload': '本地副本已生成，云端上传失败 / Cloud upload failed, local copy retained',
+    'verify': '本次上传的云端副本校验失败，保留本地副本 / Current cloud copy verification failed',
+    'history': '本次上传已校验，历史备份核对或清理失败，请检查备份日志 / Historical reconciliation or rotation failed',
+}
+
+
 def inspect_health(now, usage, backup, failures, quota):
     percent = math.ceil(100 * usage.used / (usage.used + usage.free))
     free_gib = usage.free / 1024**3
@@ -43,10 +51,15 @@ def inspect_health(now, usage, backup, failures, quota):
         if now - latest > 30 * 3600:
             level = max(level, 2); keys.append(kind + '-stale')
             reasons.append(kind + ': 超过30小时没有新备份 / No new backup for 30h')
-        failed = failures.get(kind, {}).get('failedAt', 0)
-        if failed > latest:
-            level = max(level, 2); keys.append(kind + '-failed')
-            reasons.append(kind + ': 最近备份失败，本地副本保留 / Backup failed; local copies retained')
+        failure = failures.get(kind, {})
+        stage = failure.get('stage')
+        # Only a later complete inventory can resolve a failed reconciliation.
+        # Legacy markers and creation failures require a newer verified archive.
+        success = backup.get('verifiedAt', 0) if stage == 'history' else latest
+        if failure.get('failedAt', 0) > success:
+            level = max(level, 2)
+            keys.append(kind + '-failed-' + (stage or 'unknown'))
+            reasons.append(kind + ': ' + FAILURE_LABELS.get(stage, '最近备份失败，请检查日志 / Backup failed, check logs'))
     used = backup.get('cloudBytes', 0)
     cloud_percent = used * 100 / quota
     if cloud_percent >= 70:
@@ -70,16 +83,18 @@ def send_alert(url, message):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--backup-failed', choices=['uploads','database'])
+    parser.add_argument('--failure-stage', choices=FAILURE_LABELS)
     parser.add_argument('--test', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     now = time.time()
     backup_dir = Path(os.getenv('BACKUP_STATE_DIR', '/home/ubuntu/backups/tuition-scheduler/.health'))
-    if args.backup_failed:
-        try: atomic_json(backup_dir / (args.backup_failed + '-failure.json'), {'failedAt':now})
+    failure = {'failedAt': now, 'stage': args.failure_stage}
+    if args.backup_failed and not args.dry_run:
+        try: atomic_json(backup_dir / (args.backup_failed + '-failure.json'), failure)
         except OSError: pass  # Still send even if the disk cannot persist state.
     failures = {k: read_json(backup_dir/(k+'-failure.json')) for k in ('uploads','database')}
-    if args.backup_failed: failures[args.backup_failed] = {'failedAt':now}
+    if args.backup_failed: failures[args.backup_failed] = failure
     usage = shutil.disk_usage(os.getenv('DISK_CHECK_PATH', '/'))
     backup = read_json(backup_dir/'verified.json')
     level, reasons, key = inspect_health(now, usage, backup, failures, int(os.getenv('COS_ALLOWANCE_GIB','100'))*1024**3)

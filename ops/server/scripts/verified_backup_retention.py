@@ -122,13 +122,26 @@ def prune_verified(directory, cloud, verified, apply, emit=print):
     return freed
 
 
+def verify_current(path, cloud):
+    if path.is_symlink() or not path.is_file():
+        raise RuntimeError('Missing regular archive')
+    md5, _, st = checksums(path)
+    if not st.st_size or not matches_cloud(cloud.head(path.name), st.st_size, md5):
+        raise RuntimeError('Current cloud copy failed verification: ' + path.name)
+    print('Cloud copy verified: ' + path.name, flush=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--apply', action='store_true')
     p.add_argument('--upload-missing', action='store_true')
     p.add_argument('--keep', type=int, default=int(os.getenv('LOCAL_BACKUP_KEEP_COUNT', '7')))
     p.add_argument('--directory', default=os.getenv('BACKUP_DIR', '/home/ubuntu/backups/tuition-scheduler'))
+    p.add_argument('--check-file', type=Path, help='Verify one upload without rotating or updating inventory state')
     args = p.parse_args()
+    if args.check_file:
+        verify_current(args.check_file, Cloud())
+        return
     result = reconcile(Path(args.directory), Cloud(), args.keep, args.upload_missing, args.apply)
     state_dir = Path(os.getenv('BACKUP_STATE_DIR', str(Path(args.directory) / '.health')))
     state_dir.mkdir(parents=True, exist_ok=True)

@@ -48,5 +48,11 @@ fi
 
 # Publish only complete dumps. Rotation occurs AFTER verified cloud upload.
 FINAL="${OUT%.partial}"
-mv "$OUT" "$FINAL"
-echo "Backup saved: $FINAL"
+# Hard-link publication fails on a name collision instead of overwriting a backup.
+ln "$OUT" "$FINAL"
+rm -f "$OUT"
+if [[ "${2:-}" == "--print-path" ]]; then
+  printf '%s\n' "$FINAL"
+else
+  echo "Backup saved: $FINAL"
+fi

@@ -1,5 +1,12 @@
 # CHANGELOG LIVE
 
+## 2026-12-07-r535
+
+- Release ID: `2026-12-07-r535`
+- Require verified cloud snapshots before migrations and service updates. Separate local creation, upload, current verification and inventory failures. Keep local copies during releases.
+- Verification: 24 operations tests and shell syntax checks. Four missing snapshots reconciled, all 20 local archives verified without pruning.
+- Notes: `docs/tasks/TASK-20261207-backup-verification.md`. Previous production commit: `d8cf1fb8`.
+
 ## 2026-12-06-r534
 
 - Release ID: `2026-12-06-r534`
