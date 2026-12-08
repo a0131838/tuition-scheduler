@@ -1,5 +1,12 @@
 # RELEASE BOARD
 
+## 2026-12-08-r538
+
+- Release ID: `2026-12-08-r538`
+- Package billing now separates approval, contract follow-up, collection and lesson balances. Preserve the classic view and existing server-side actions.
+- Match proof and invoice selection to the package. Show audited reversals and filter renewal follow-up by student or package.
+- Verification: production build, backend suite, all test files with isolated integration runs and browser checks. See `docs/tasks/TASK-20261208-billing-workspace.md`. Rollback point: `0e3e92eb`.
+
 ## 2026-12-08-r537
 
 - Release ID: `2026-12-08-r537`

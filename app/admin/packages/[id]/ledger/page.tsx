@@ -76,7 +76,8 @@ export default async function PackageLedgerPage({
 
   const txns = await prisma.packageTxn.findMany({
     where: { packageId },
-    orderBy: { createdAt: "asc" },
+    include:{correctionEntry:{select:{id:true}},correctionSources:{select:{id:true}}},
+    orderBy: [{createdAt:"asc"},{id:"asc"}],
   });
 
   const sessionIds = txns.map((x) => x.sessionId).filter(Boolean) as string[];
@@ -101,6 +102,7 @@ export default async function PackageLedgerPage({
 
   return (
     <div>
+      <a href={`/admin/packages/${encodeURIComponent(packageId)}/billing#hours`}>← {t(lang,"Package billing","返回课包账单")}</a>
       <section style={workbenchHeroStyle("indigo")}>
         <div style={{ display: "grid", gap: 6 }}>
           <div style={{ fontSize: 12, fontWeight: 700, color: "#4338ca" }}>{t(lang, "Package ledger view", "课包流水视图")}</div>
@@ -238,7 +240,8 @@ export default async function PackageLedgerPage({
             {rows.map((r) => (
               <tr key={r.txn.id} style={{ borderTop: "1px solid #eee" }}>
                 <td>{formatBusinessDateTime(new Date(r.txn.createdAt))}</td>
-                <td>{r.txn.kind}</td>
+                <td>{r.txn.correctionEntry?t(lang,"Entitlement correction","权益更正"):({PURCHASE:t(lang,"Purchase","购入"),DEDUCT:t(lang,"Deduction","扣减"),ROLLBACK:t(lang,"Rollback","退回"),ADJUST:t(lang,"Adjustment","调整"),GIFT:t(lang,"Gift","赠送")} as Record<string,string>)[r.txn.kind]??r.txn.kind}
+                {r.txn.correctionSources.length>0 && <small> · {t(lang,"Correction linked","有关联更正")}</small>}</td>
                 <td>{r.txn.kind === "PURCHASE" ? fmtAmount(r.txn.deltaAmount) : "-"}</td>
                 <td style={{ color: r.txn.deltaMinutes < 0 ? "#b00" : "#0a0" }}>{fmtUnit(r.txn.deltaMinutes)}</td>
                 <td>{fmtUnit(r.running)}</td>

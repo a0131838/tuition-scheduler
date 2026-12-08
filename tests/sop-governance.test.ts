@@ -35,5 +35,6 @@ test('guide screenshot triage reports only missing or reused screenshots and pre
  assert.deepEqual(result.map(x=>[x.page,x.reason]),[[4,'REUSED_IMAGE'],[5,'REUSED_IMAGE'],[6,'MISSING_IMAGE']]);
  assert.equal(await guideScreenshotChecks('DOES_NOT_EXIST'),null);
  const actual=await guideScreenshotChecks('CONTRACT_PACKAGE_GATE_MASTER');
- assert(actual?.some(x=>x.reason==='MISSING_IMAGE'));
+ // The current guide has four reused screenshots. Missing images are covered by page 6 above.
+ assert.deepEqual(actual?.map(x=>[x.page,x.reason]),[5,6,7,8].map(n=>[n,'REUSED_IMAGE']));
 });

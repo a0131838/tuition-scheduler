@@ -1,4 +1,5 @@
-﻿import { getCurrentUser, requireAdmin } from "@/lib/auth";
+import { receiptDestination } from "@/lib/package-workflow-display";
+import { getCurrentUser, requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getLang, t } from "@/lib/i18n";
 import { cookies } from "next/headers";
@@ -1037,8 +1038,8 @@ export async function ReceiptsApprovalsPageContent({
   const queueFilterParamRaw = hasQueueFilterParam ? String(sp.queueFilter).trim() : "";
   const queueBucketParamRaw = hasQueueBucketParam ? String(sp.queueBucket).trim() : "";
   const stepRaw = String(sp?.step ?? "upload").trim().toLowerCase();
-  const workflowStep = (["upload", "records", "create", "review"] as const).includes(stepRaw as any)
-    ? (stepRaw as "upload" | "records" | "create" | "review")
+  const requestedStep = (["upload", "records", "create", "review", "auto"] as const).includes(stepRaw as any)
+    ? (stepRaw as "auto" | "upload" | "records" | "create" | "review")
     : "upload";
   const selectedTypeRaw = String(sp?.selectedType ?? "").trim().toUpperCase();
   const selectedType = selectedTypeRaw === "PARENT" || selectedTypeRaw === "PARTNER" ? selectedTypeRaw : "";
@@ -1254,9 +1255,8 @@ export async function ReceiptsApprovalsPageContent({
     ? selectedBilling.invoices.filter((inv) => (invoiceReceiptSummaryMap.get(inv.id)?.remainingAmount ?? 0) > 0.01)
     : [];
   const selectedCreateInvoice =
-    availableInvoices.find((inv) => inv.id === preferredInvoiceId) ??
-    availableInvoices[0] ??
-    null;
+    preferredInvoiceId ? availableInvoices.find(inv=>inv.id===preferredInvoiceId) ?? null
+    : availableInvoices.length===1 ? availableInvoices[0] : null;
   const selectedCreateInvoiceSummary = selectedCreateInvoice
     ? invoiceReceiptSummaryMap.get(selectedCreateInvoice.id) ?? {
         receiptedAmount: 0,
@@ -1270,14 +1270,9 @@ export async function ReceiptsApprovalsPageContent({
   );
   const availableCreatePaymentRecords = selectedBilling?.paymentRecords.filter((r) => !linkedPaymentRecordIdSet.has(r.id)) ?? [];
   const usableCreatePaymentRecords = availableCreatePaymentRecords.filter((r) => paymentRecordFileMap.get(r.id) ?? false);
-  const selectedCreatePaymentRecord =
-    usableCreatePaymentRecords.find((r) => r.id === preferredPaymentRecordId) ??
-    availableCreatePaymentRecords.find((r) => r.id === preferredPaymentRecordId) ??
-    (usableCreatePaymentRecords.length === 1 ? usableCreatePaymentRecords[0] : null) ??
-    usableCreatePaymentRecords[0] ??
-    (availableCreatePaymentRecords.length === 1 ? availableCreatePaymentRecords[0] : null) ??
-    availableCreatePaymentRecords[0] ??
-    null;
+  const selectedCreatePaymentRecord = preferredPaymentRecordId
+    ? usableCreatePaymentRecords.find(r=>r.id===preferredPaymentRecordId) ?? null
+    : usableCreatePaymentRecords.length===1 ? usableCreatePaymentRecords[0] : null;
   const selectedCreatePaymentRecordReason =
     !selectedCreatePaymentRecord
       ? null
@@ -1290,10 +1285,10 @@ export async function ReceiptsApprovalsPageContent({
     normalizeDateOnly(selectedCreatePaymentRecord?.paymentDate ?? null) ?? today;
   const defaultPaidBy = selectedCreatePaymentRecord?.paymentMethod || "Paynow";
   const defaultReceivedFrom = selectedPackage?.student?.name || "";
-  const defaultAmount = selectedCreateInvoiceSummary?.remainingAmount ?? selectedPackage?.paidAmount ?? 0;
+  const defaultAmount = selectedCreateInvoiceSummary?.remainingAmount ?? 0;
   const defaultGst = 0;
-  const defaultTotal = selectedCreateInvoiceSummary?.remainingAmount ?? selectedPackage?.paidAmount ?? 0;
-  const defaultAmountReceived = selectedCreateInvoiceSummary?.remainingAmount ?? selectedPackage?.paidAmount ?? 0;
+  const defaultTotal = selectedCreateInvoiceSummary?.remainingAmount ?? 0;
+  const defaultAmountReceived = selectedCreateInvoiceSummary?.remainingAmount ?? 0;
   const amountOverRemaining = selectedCreateInvoiceSummary
     ? Math.max(0, roundMoney((Number(defaultAmountReceived) || 0) - selectedCreateInvoiceSummary.remainingAmount))
     : 0;
@@ -1322,6 +1317,17 @@ export async function ReceiptsApprovalsPageContent({
   const pendingReceiptAmount = Math.max(0, totalInvoicedAmount - totalReceiptAmount);
   const uninvoicedPaidAmount = Math.max(0, paidAmount - totalInvoicedAmount);
   const packageWorkspaceMode = Boolean(packageIdFilter);
+  const invoiceUnavailable=Boolean(preferredInvoiceId && !selectedCreateInvoice);
+  const invalidProof=Boolean(preferredPaymentRecordId && !selectedCreatePaymentRecord);
+  const selectedReceipts=(selectedBilling?.receipts??[]).filter(r=>!preferredInvoiceId || r.invoiceId===preferredInvoiceId);
+  const selectedApprovals=selectedReceipts.length ? await getParentReceiptApprovalMap(selectedReceipts.map(r=>r.id)) : null;
+  const needsApprovalReview=selectedReceipts.some(r=>getReceiptApprovalStatus(selectedApprovals?.get(r.id),roleCfg)!=="COMPLETED");
+  const workflowStep = receiptDestination({
+    requested:requestedStep, invoiceUnavailable:invoiceUnavailable && !selectedReceipts.length,
+    invalidProof, usable:usableCreatePaymentRecords.length, pending:needsApprovalReview,
+    outstanding:preferredInvoiceId?Boolean(selectedCreateInvoice):availableInvoices.length>0,
+    missing:availableCreatePaymentRecords.length>usableCreatePaymentRecords.length
+  });
   const isQueueScreen = screenMode === "queue";
   const isPackageScreen = screenMode === "package";
   const isRepairsScreen = screenMode === "repairs";
@@ -1401,10 +1407,7 @@ export async function ReceiptsApprovalsPageContent({
     q.delete("invoiceId");
     return `${receiptScreenBasePath("package")}?${q.toString()}`;
   };
-  const recommendedCreateHref = buildCreateReceiptHref(
-    selectedCreateInvoice?.id ?? null,
-    selectedCreatePaymentRecord?.id ?? null
-  );
+
   const selectedRepairReturnHref =
     selectedType && selectedId
       ? selectedReviewHref
@@ -2091,37 +2094,19 @@ export async function ReceiptsApprovalsPageContent({
   ];
   const packageNextStep = !packageWorkspaceMode
     ? null
-    : usablePaymentRecordCount <= 0
-      ? {
-          label: t(lang, "Upload payment proof first", "先上传付款凭证"),
-          note: t(lang, "No usable payment proof exists yet, so the package cannot move into receipt creation or approval.", "当前还没有可用的付款凭证，所以这个课包还不能进入创建收据或审批。"),
-          href: stepHref("upload"),
-        }
-      : pendingReceiptAmount > 0
-        ? {
-            label: selectedCreateInvoiceSummary
-              ? t(
-                  lang,
-                  `Create ${selectedCreateInvoiceSummary.nextReceiptNo.split("-").pop() ?? selectedCreateInvoiceSummary.nextReceiptNo}`,
-                  `创建 ${selectedCreateInvoiceSummary.nextReceiptNo.split("-").pop() ?? selectedCreateInvoiceSummary.nextReceiptNo}`
-                )
-              : t(lang, "Create the next receipt", "创建下一张收据"),
-              note: selectedCreateInvoiceSummary
-                ? `${selectedCreateInvoice?.invoiceNo ?? "-"} · ${selectedCreateInvoiceSummary.nextReceiptNo} · ${t(lang, "remaining", "剩余")} ${money(selectedCreateInvoiceSummary.remainingAmount)}`
-                : t(lang, "This package already has usable proof and invoiced amount waiting to become a receipt.", "这个课包已经有可用凭证，而且还有已开票金额等待生成收据。"),
-              href: recommendedCreateHref,
-            }
-          : packagePendingApprovalCount > 0
-            ? {
-                label: t(lang, "Return to approval queue", "回到审批队列"),
-                note: t(lang, "Receipts are already created for this package and now need finance approval.", "这个课包的收据已经创建完，当前重点是继续做财务审批。"),
-                href: stepHref("review"),
-              }
-          : {
-              label: t(lang, "Package flow is clear", "当前课包流程已清完"),
-              note: t(lang, "This package already has completed receipts and no pending finance step is blocking it right now.", "这个课包当前已经有完成收据，也没有挂着的财务步骤。"),
-              href: globalQueueHref,
-            };
+    : invalidProof || (invoiceUnavailable && !selectedReceipts.length)
+      ? {label:t(lang,"Check the selected invoice or proof","请重新核对发票或凭证"),note:t(lang,"Selection unavailable. No other item has been selected in its place.","指定单据不可用，未自动切换到其他单据。"),href:stepHref("records")}
+    : needsApprovalReview || invoiceUnavailable || (!availableInvoices.length && selectedReceipts.length)
+      ? {label:t(lang,"Review existing receipts","核对已有收据"),note:t(lang,"Check approval or rejection before entering another receipt.","请先查看审批或退回原因，避免重复录入。"),href:stepHref("review")}
+    : !selectedBilling?.invoices.length
+      ? {label:t(lang,"Check invoice first","请先核对发票"),note:t(lang,"No invoice for this package.","本课包暂无发票。"),href:`/admin/packages/${encodeURIComponent(packageIdFilter)}/billing#invoices`}
+    : !usableCreatePaymentRecords.length && availableCreatePaymentRecords.length
+      ? {label:t(lang,"Check missing files","核对缺失凭证"),note:t(lang,"Review existing files before uploading again.","请先检查已有付款记录，避免重复上传。"),href:stepHref("records")}
+    : !usableCreatePaymentRecords.length
+      ? {label:t(lang,"Check payment and upload proof","核实到账并上传付款凭证"),note:t(lang,"No unused proof available. Check payment before asking the parent again.","暂无可用的未绑定凭证。请先核实到账，避免重复催款。"),href:stepHref("upload")}
+    : workflowStep==="create"
+      ? {label:t(lang,"Verify receipt details","核对收据内容"),note:t(lang,"Check payer, invoice, payment method and amount before submitting.","请核对付款人、发票、付款方式及实收金额后再提交。"),href:stepHref("create")}
+      : {label:t(lang,"Check payment records","核对付款记录"),note:t(lang,"Match the proof and invoice before creating a receipt.","确认凭证对应本次发票，再创建收据。"),href:stepHref("records")};
   const receiptsFocusTitle = packageWorkspaceMode
     ? packageNextStep?.label ?? t(lang, "Continue the package workspace flow", "继续当前课包工作区流程")
     : isRepairsScreen
@@ -2600,6 +2585,7 @@ export async function ReceiptsApprovalsPageContent({
               </div>
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <a href={`/admin/packages/${encodeURIComponent(packageIdFilter)}/billing#invoices`}>{t(lang,"Back to billing","返回课包账单")}</a>
               <a href={globalQueueHref}>{t(lang, "Back to global receipt queue", "返回统一收据队列")}</a>
               <a href={stepHref("review")}>{t(lang, "Open package review step", "打开当前课包审核步骤")}</a>
               {renewalExceptionHref ? <a href={renewalExceptionHref}>{t(lang, "Open renewal exception", "打开续费例外申请")}</a> : null}
@@ -2807,7 +2793,7 @@ export async function ReceiptsApprovalsPageContent({
       {isPackageScreen ? (
         <details style={{ border: "1px solid #e5e7eb", borderRadius: 8, padding: 12, marginBottom: 12 }}>
           <summary style={{ cursor: "pointer", fontWeight: 700 }}>
-            {t(lang, "Open one package workspace", "打开单个课包工作区")}
+            {packageIdFilter?t(lang,"Switch package","切换课包"):t(lang, "Open one package workspace", "打开单个课包工作区")}
           </summary>
           <PackageWorkspacePickerClient
             lang={lang}
@@ -3039,6 +3025,7 @@ export async function ReceiptsApprovalsPageContent({
                               )}
                             </td>
                             <td>
+                              {fileExists && !linked && !invoiceUnavailable && <a href={buildCreateReceiptHref(selectedCreateInvoice?.id,r.id)}>{t(lang,"Use for receipt","核对后用于收据")}</a>}
                               <form action={deletePaymentRecordAction}>
                                 <input type="hidden" name="packageId" value={packageIdFilter} />
                                 <input type="hidden" name="recordId" value={r.id} />
@@ -3137,7 +3124,7 @@ export async function ReceiptsApprovalsPageContent({
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 8 }}>
                   <label>{t(lang, "Invoice", "发票")}
                     <select name="invoiceId" defaultValue={selectedCreateInvoice?.id ?? ""} style={{ width: "100%" }}>
-                      <option value="">{t(lang, "(auto first available)", "（默认首个可用）")}</option>
+                      <option value="">{t(lang, "Select invoice", "请选择发票")}</option>
                       {availableInvoices.map((inv) => (
                         <option key={inv.id} value={inv.id}>
                           {inv.invoiceNo} / {invoiceReceiptSummaryMap.get(inv.id)?.nextReceiptNo ?? `${inv.invoiceNo}-RC`} / {t(lang, "remaining", "剩余")} {money(invoiceReceiptSummaryMap.get(inv.id)?.remainingAmount ?? 0)}
@@ -3163,7 +3150,7 @@ export async function ReceiptsApprovalsPageContent({
                   <button type="submit">{t(lang, "Apply smart defaults", "应用智能默认值")}</button>
                 </div>
               </form>
-              <form action={createReceiptAction} style={{ border: "1px solid #e5e7eb", borderRadius: 8, padding: 12, marginTop: 8 }}>
+              {invoiceUnavailable || invalidProof ? <p role="alert">{t(lang,"Choose valid records above and apply before continuing.","请在上方重新选择有效单据并应用，再继续。")}</p> : <form action={createReceiptAction} style={{ border: "1px solid #e5e7eb", borderRadius: 8, padding: 12, marginTop: 8 }}>
               <input type="hidden" name="packageId" value={packageIdFilter} />
               <input type="hidden" name="nextHref" value={selectedRepairReturnHref} />
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 8 }}>
@@ -3280,7 +3267,7 @@ export async function ReceiptsApprovalsPageContent({
               <div style={{ marginTop: 8 }}>
                 <ConfirmCreateReceiptButton
                   lang={lang}
-                  disabled={availableInvoices.length === 0}
+                  disabled={availableInvoices.length === 0 || invoiceUnavailable || invalidProof}
                   remainingAmount={selectedCreateInvoiceSummary?.remainingAmount ?? 0}
                   suggestedProofAmount={selectedCreatePaymentRecord?.paymentAmount ?? null}
                 />
@@ -3288,7 +3275,7 @@ export async function ReceiptsApprovalsPageContent({
                   <span style={{ marginLeft: 8, color: "#92400e" }}>{t(lang, "All invoices are already fully receipted.", "所有发票都已全部开完收据。")}</span>
                 ) : null}
               </div>
-            </form>
+            </form>}
             </details>
           </details>
         )}

@@ -1,3 +1,9 @@
+import BillingTabs from "./BillingTabs";
+import ui from "./workspace.module.css";
+import { packageModeFromNote } from "@/lib/package-mode";
+import { formatPackageLedgerMinutes } from "@/lib/package-ledger-format";
+import { receiptProgress } from "@/lib/package-workflow-display";
+import { formatBusinessDateTime } from "@/lib/date-only";
 import {packageEvidence} from "@/lib/tuition-posting";
 import InvoiceArchiveForm from '@/app/admin/_components/InvoiceArchiveForm';
 import {canApplyEntitlementCorrection} from '@/lib/package-entitlement-correction';
@@ -5,7 +11,7 @@ import PackageCorrectionReview from '../../_components/PackageCorrectionReview';
 import {hasContractExecutionHistory} from '@/lib/student-contract-history';
 import RenewalPaymentSummary from "../../_components/RenewalPaymentSummary";
 import { loadRenewalPaymentOverview } from "@/lib/renewal-payment-overview";
-import { getCurrentUser, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getLang, t } from "@/lib/i18n";
 import { redirect } from "next/navigation";
@@ -569,7 +575,7 @@ export default async function PackageBillingPage({
   params: Promise<{ id: string }>;
   searchParams?: Promise<{ msg?: string; err?: string; source?: string; receiptsBack?: string; view?: string; correction?: string; target?: string | string[] }>;
 }) {
-  await requireAdmin();
+  const currentUser = await requireAdmin();
   const { id: packageId } = await params;
   const sp = await searchParams;
   const msg = sp?.msg ? decodeURIComponent(sp.msg) : "";
@@ -577,7 +583,7 @@ export default async function PackageBillingPage({
   const sourceWorkflow = normalizePackageBillingSource(sp?.source);
   const receiptsBack = sanitizeReceiptsBack(sp?.receiptsBack);
   const lang = await getLang();
-  const currentUser = await getCurrentUser();
+
   const canReviewCorrection = currentUser?.role === "FINANCE" || (currentUser?.role === "ADMIN" && !currentUser.operationsAdmin);
   if (sp?.view === "correction") {
     if (!canReviewCorrection) redirect(buildPackageBillingHref(packageId));
@@ -778,7 +784,7 @@ export default async function PackageBillingPage({
     {
       title: t(lang, "Package gate", "课包闸门"),
       value: `${packageFinanceGateLabel(pkg.financeGateStatus)} / ${packageFinanceGateLabelZh(pkg.financeGateStatus)}`,
-      detail: pkg.financeGateReason || t(lang, "No finance gate note yet.", "当前还没有财务闸门说明。"),
+      detail: pkg.financeGateReason || t(lang, "No additional approval notes.", "暂无其他审批说明。"),
       background:
         pkg.financeGateStatus === "BLOCKED"
           ? "#fff1f2"
@@ -895,36 +901,44 @@ export default async function PackageBillingPage({
     },
   ];
 
-  return (
-    <div>
-      <h2>{t(lang, "Package Billing", "课包账单")}</h2>
-      {canReviewCorrection ? <p><a href={`${buildPackageBillingHref(packageId,{sourceWorkflow,receiptsBack})}${sourceWorkflow ? "&" : "?"}view=correction`}>{t(lang,"Review a transaction correction","核对交易纠错")}</a></p> : null}
-      <div style={{ marginBottom: 10, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <a href="/admin/packages">← {t(lang, "Back to Packages", "返回课包列表")}</a>
-        <span style={{ color: "#94a3b8" }}>·</span>
-        <a href={`/admin/finance/documents?channel=PARENT&packageId=${encodeURIComponent(packageId)}`}>{t(lang, "Full invoices & receipts", "完整发票与收据")}</a>
-        <span style={{ color: "#94a3b8" }}>·</span>
-        <a href={`/admin/finance/deleted-invoices?channel=PARENT&packageId=${encodeURIComponent(packageId)}`}>{t(lang, "Deleted draft history", "已删除草稿历史")}</a>
-        {sourceWorkflow === "receipts" ? (
-          <>
-            <span style={{ color: "#94a3b8" }}>·</span>
-            <a href={receiptsBack} style={{ fontWeight: 700 }}>
-              {t(lang, "Back to Receipt Queue", "返回收据审批队列")}
-            </a>
-          </>
-        ) : null}
-      </div>
-      {err ? <div style={{ marginBottom: 12, color: "#b00" }}>{err}</div> : null}
-      {msg ? <div style={{ marginBottom: 12, color: "#166534" }}>{msg}</div> : null}
 
-      {renewalOverview && latestContract ? (
+  const classic = sp?.view === "classic";
+  const base = buildPackageBillingHref(packageId,{sourceWorkflow,receiptsBack});
+  const more = base.includes("?") ? "&" : "?";
+  const finance = currentUser?.role === "FINANCE";
+  const studentHref = `/admin/students/${encodeURIComponent(pkg.studentId)}?focus=packages`;
+  const renewalHref = `/admin/renewals?studentId=${encodeURIComponent(pkg.studentId)}&packageId=${encodeURIComponent(packageId)}`;
+  const ledgerHref = `/admin/packages/${encodeURIComponent(packageId)}/ledger`;
+  const countMode = packageModeFromNote(pkg.note)==="GROUP_COUNT";
+  const units = (v:number|null) => v===null ? "—" : countMode ? v+t(lang," classes"," 次") : formatPackageLedgerMinutes(v);
+  const movements=classic||finance?[]:await prisma.packageTxn.findMany({where:{packageId},orderBy:[{createdAt:"desc"},{id:"desc"}],take:20,
+    select:{id:true,kind:true,createdAt:true,deltaMinutes:true,correctionEntry:{select:{id:true}},correctionSources:{select:{id:true}}}});
+  const progressLabels = {pending:t(lang,"Receipt pending approval","收据待审批"),complete:t(lang,"Fully approved","已足额审批"),review:t(lang,"Check receipts","需核对收据"),partial:t(lang,"Partially approved","部分收款已审批"),unconfirmed:t(lang,"Verify payment","待核实收款")};
+  const states=data.invoices.map(inv=>receiptProgress(receiptProgressMap.get(inv.id)!,inv.totalAmount));
+  const approved=roundMoney(Array.from(receiptProgressMap.values()).reduce((sum,p)=>sum+p.approvedAmount,0));
+  const unpaid=roundMoney(data.invoices.reduce((sum,inv)=>sum+Math.max(0,roundMoney(inv.totalAmount-receiptProgressMap.get(inv.id)!.approvedAmount)),0));
+  const paid=states.length>0 && states.every(s=>s==="complete");
+  const collection=!states.length?t(lang,"No invoice","暂无发票"):paid?progressLabels.complete:states.includes("pending")?progressLabels.pending:states.includes("review")?progressLabels.review:approved>0?progressLabels.partial:progressLabels.unconfirmed;
+  const contractState=latestContract?t(lang,studentContractStatusLabel(latestContract.status),studentContractStatusLabelZh(latestContract.status)):usesStudentContractFlow?t(lang,"No active contract","暂无有效合同"):t(lang,"Partner settlement","合作方结算");
+  const corrected=renewalOverview?.creditDisplay==="reversed" || renewalOverview?.creditDisplay==="adjusted";
+  const gateNeedsAction=pkg.financeGateStatus==="BLOCKED" || pkg.financeGateStatus==="INVOICE_PENDING_MANAGER";
+  const single=data.invoices.length===1?data.invoices[0]:null;
+  const checkPayment=single&&!paid?buildReceiptsCenterHref(packageId,{sourceWorkflow,receiptsBack,step:states[0]==="pending"||states[0]==="review"?"review":"auto",invoiceId:single.id}):"#invoices";
+  const task=!usesStudentContractFlow ? [t(lang,"View billing","查看账单"),"#invoices"] : gateNeedsAction && canManagerApproveInvoiceGate
+    ? [t(lang,"Review scheduling approval","核对排课审批"),"#invoice-gate"]
+    : finance ? [paid || !single ? t(lang,"Review invoices","查看发票与收款"):collection,checkPayment]
+    : corrected ? [t(lang,"Verify adjusted hours","核对更正后的课时"),"#hours"]
+    : usesStudentContractFlow && !latestContract?.signedAt ? [t(lang,"Check contract","查看合同进度"),"#contract-flow"]
+    : [t(lang,"View follow-up","查看跟进任务"),renewalHref];
+  const renewal = <>      {renewalOverview && latestContract ? (
         <RenewalPaymentSummary overview={renewalOverview} lang={lang} signed={Boolean(latestContract.signedAt)}
           cashHref={cashRenewalHref}
           contractHref={currentUser?.role === "FINANCE" ? null : buildPackageContractHref(packageId, { sourceWorkflow, receiptsBack })}
           invoiceApprovalHref={latestInvoiceApproval?.invoiceId === renewalOverview.current?.invoice.id ? "#invoice-gate" : null}
-          receiptsHref={buildReceiptsCenterHref(packageId, { sourceWorkflow, receiptsBack, step: "create", invoiceId: renewalOverview.current?.invoice.id })} />
+          receiptsHref={buildReceiptsCenterHref(packageId, { sourceWorkflow, receiptsBack, step: renewalOverview.current?.pendingCount ? "review" : "auto", invoiceId: renewalOverview.current?.invoice.id })} />
       ) : null}
-      <div
+</>;
+  const gate = (      <div
         id="invoice-gate"
         style={{
           marginBottom: 14,
@@ -947,7 +961,7 @@ export default async function PackageBillingPage({
         }}
       >
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <div style={{ fontWeight: 800 }}>{t(lang, "Package invoice gate", "课包发票闸门")}</div>
+          <div style={{ fontWeight: 800 }}>{t(lang, "Scheduling approval", "排课审批")}</div>
           <WorkbenchStatusChip
             label={`${packageFinanceGateLabel(pkg.financeGateStatus)} / ${packageFinanceGateLabelZh(pkg.financeGateStatus)}`}
             tone={packageFinanceGateTone(pkg.financeGateStatus)}
@@ -955,13 +969,13 @@ export default async function PackageBillingPage({
           />
         </div>
         <div style={{ color: "#475569", fontSize: 13 }}>
-          {pkg.financeGateReason || t(lang, "No finance gate note yet.", "当前还没有财务闸门说明。")}
+          {pkg.financeGateReason || t(lang, "No additional approval notes.", "暂无其他审批说明。")}
         </div>
         {latestInvoiceApproval ? (
           <div style={{ fontSize: 13, color: "#334155" }}>
             {t(lang, "Latest approval item", "最新审批项")}:
             {" "}
-            <strong>{latestInvoiceApproval.status}</strong>
+            <strong>{latestInvoiceApproval.status==="APPROVED"?t(lang,"Approved","已批准"):latestInvoiceApproval.status==="PENDING_MANAGER"?t(lang,"Pending manager approval","待管理审批"):latestInvoiceApproval.status==="REJECTED"?t(lang,"Returned","已退回"):latestInvoiceApproval.status}</strong>
             {invoiceApprovalInvoice ? ` · ${invoiceApprovalInvoice.invoiceNo}` : ""}
           </div>
         ) : null}
@@ -997,8 +1011,375 @@ export default async function PackageBillingPage({
           </div>
         ) : null}
       </div>
+);
+  const deletedHistory = <>
+{deletedInvoiceHistory.length > 0 ? (
+        <details
+          id="deleted-invoice-history"
+          style={{
+            border: "1px dashed #cbd5e1",
+            borderRadius: 12,
+            background: "#fff",
+            padding: 14,
+            marginBottom: 14,
+          }}
+        >
+          <summary style={{ cursor: "pointer", fontWeight: 800 }}>
+            {t(lang, `Deleted invoice draft history (${deletedInvoiceHistory.length})`, `已删发票草稿记录（${deletedInvoiceHistory.length}）`)}
+          </summary>
+          <div style={{ marginTop: 12, display: "grid", gap: 10 }}>
+            <div style={{ color: "#64748b", fontSize: 13, lineHeight: 1.6 }}>
+              {t(
+                lang,
+                "Deleted draft numbers stay here for audit. Existing later invoice numbers no longer move forward after a delete. Only deleting the current month-end tail number allows the next new draft to reuse that tail slot naturally.",
+                "已删除的发票草稿编号会保留在这里供审计查看。删除后，后面已经存在的发票号不会再整体往前补；只有删掉当月尾号时，下一张新草稿才会自然补上这个尾号。"
+              )}
+            </div>
+            <div style={{ overflowX: "auto" }}>
+              <table cellPadding={8} style={{ borderCollapse: "collapse", width: "100%", minWidth: 760 }}>
+                <thead>
+                  <tr style={{ background: "#f8fafc" }}>
+                    <th align="left">{t(lang, "Deleted invoice no.", "已删发票号")}</th>
+                    <th align="left">{t(lang, "Issue date", "开票日期")}</th>
+                    <th align="left">{t(lang, "Bill to", "开票对象")}</th>
+                    <th align="left">{t(lang, "Deleted by", "删除人")}</th>
+                    <th align="left">{t(lang, "Deleted at", "删除时间")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {deletedInvoiceHistory.map((row) => (
+                    <tr key={row.id} style={{ borderTop: "1px solid #e5e7eb" }}>
+                      <td style={{ fontWeight: 700 }}>{row.invoiceNo}</td>
+                      <td>{normalizeDateOnly(row.issueDate) ?? "-"}</td>
+                      <td>{row.billTo || "-"}</td>
+                      <td>{row.deletedBy}</td>
+                      <td>{new Date(row.deletedAt).toLocaleString(lang === "ZH" ? "zh-CN" : "en-SG")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </details>
+      ) : null}
+  </>;
+  const documents = <>      {canReviewCorrection ? <p><a href={`${buildPackageBillingHref(packageId,{sourceWorkflow,receiptsBack})}${sourceWorkflow ? "&" : "?"}view=correction`}>{t(lang,"Review a transaction correction","核对交易纠错")}</a></p> : null}
+<div className={ui.tools}>        <a href={`/admin/finance/documents?channel=PARENT&packageId=${encodeURIComponent(packageId)}`}>{t(lang, "Full invoices & receipts", "完整发票与收据")}</a>
+        <span style={{ color: "#94a3b8" }}>·</span>
+        <a href={`/admin/finance/deleted-invoices?channel=PARENT&packageId=${encodeURIComponent(packageId)}`}>{t(lang, "Deleted draft history", "已删除草稿历史")}</a>
+</div></>;
+  const forms = <>      <details
+        id="create-invoice"
+        open={data.invoices.length === 0 && (!usesStudentContractFlow || !latestContract || latestContract.status === "INVOICE_CREATED" || latestContract.status === "SIGNED")}
+        style={{ marginBottom: 16, border: "1px solid #e5e7eb", borderRadius: 12, background: "#fff" }}
+      >
+        <summary style={{ cursor: "pointer", listStyle: "none", padding: "12px 14px", fontWeight: 800 }}>
+          {t(lang, "Create invoice", "创建发票")}
+        </summary>
+        <form action={createInvoiceAction} style={{ borderTop: "1px solid #e5e7eb", padding: 12 }}>
+          <input type="hidden" name="packageId" value={packageId} />
+          <input type="hidden" name="source" value={sourceWorkflow} />
+          <input type="hidden" name="receiptsBack" value={receiptsBack} />
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8 }}>
+            <label>Invoice No.
+              <input name="invoiceNo" defaultValue={defaultInvoiceNo} style={{ width: "100%" }} />
+              <div style={{ fontSize: 12, color: "#666" }}>Format: RGT-yyyymm-xxxx (editable)</div>
+            </label>
+            <label>Issue Date<input name="issueDate" type="date" defaultValue={today} style={{ width: "100%" }} /></label>
+            <label>Due Date<input name="dueDate" type="date" defaultValue={today} style={{ width: "100%" }} /></label>
+            <label>Payment Terms<input name="paymentTerms" defaultValue="Immediate" style={{ width: "100%" }} /></label>
+            <label>Course Start<input name="courseStartDate" type="date" style={{ width: "100%" }} /></label>
+            <label>Course End<input name="courseEndDate" type="date" style={{ width: "100%" }} /></label>
+            <label>Quantity<input name="quantity" type="number" min={1} defaultValue={1} style={{ width: "100%" }} /></label>
+            <label>Bill To<input name="billTo" defaultValue={pkg.student.name} style={{ width: "100%" }} /></label>
+            <label>Amount<input name="amount" type="number" step="0.01" defaultValue={pkg.paidAmount ?? ""} style={{ width: "100%" }} /></label>
+            <label>GST<input name="gstAmount" type="number" step="0.01" defaultValue={0} style={{ width: "100%" }} /></label>
+            <label>Total<input name="totalAmount" type="number" step="0.01" defaultValue={pkg.paidAmount ?? ""} style={{ width: "100%" }} /></label>
+            <label style={{ gridColumn: "1 / -1" }}>Description
+              <input name="description" defaultValue={`Course Fees for ${pkg.student.name}`} style={{ width: "100%" }} />
+            </label>
+            <label style={{ gridColumn: "1 / -1" }}>Note
+              <input name="note" style={{ width: "100%" }} />
+            </label>
+          </div>
+          <div style={{ marginTop: 8 }}>
+            <button type="submit">{t(lang, "Create invoice", "创建发票")}</button>
+          </div>
+        </form>
+      </details>
 
-      <div
+</>;
+  const records = <>      <h3 id="invoices">{t(lang, "Invoices", "发票")}</h3>
+      {data.invoices.length === 0 ? (
+        <div style={{ marginBottom: 16, border: "1px solid #fde68a", borderRadius: 12, padding: "10px 12px", background: "#fffbeb", color: "#92400e", display: "grid", gap: 6 }}>
+          <div style={{ fontWeight: 800 }}>{t(lang, "No invoice has been created for this package yet", "这个课包还没有创建发票")}</div>
+          <div style={{ fontSize: 13 }}>
+            {t(lang, "Open the Create Invoice section above when finance is ready to issue the first invoice.", "财务准备开第一张发票时，展开上方创建发票区块即可。")}
+          </div>
+        </div>
+      ) : (
+        <table cellPadding={8} style={{ borderCollapse: "collapse", width: "100%", marginBottom: 16 }}>
+          <thead>
+            <tr style={{ background: "#f3f4f6" }}>
+              <th align="left">Invoice No.</th>
+              <th align="left">Issue</th>
+              <th align="left">Due</th>
+              <th align="left">Total</th>
+              <th align="left">{t(lang, "Receipt progress", "收据进度")}</th>
+              <th align="left">{t(lang, "Approval snapshot", "审批快照")}</th>
+              <th align="left">{t(lang, "Contract link", "合同关联")}</th>
+              <th align="left">By</th>
+              <th align="left">{t(lang, "Action", "操作")}</th>
+              <th align="left">PDF</th>
+              <th align="left">Delete</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.invoices.map((r) => {
+              const progress = receiptProgressMap.get(r.id) ?? {
+                receiptCount: 0,
+                createdAmount: 0,
+                approvedAmount: 0,
+                pendingAmount: 0,
+                rejectedAmount: 0,
+                remainingAmount: roundMoney(r.totalAmount),
+                nextReceiptNo: `${r.invoiceNo}-RC`,
+                status: t(lang, "Receipt action needed", "待创建收据"),
+              };
+
+              const invoiceContractLinks = contractLinksByInvoiceId.get(r.id) ?? [];
+              const blocksInvoiceDeletion = hasNonVoidedAgreementLink(invoiceContractLinks);
+              return (
+                <tr key={r.id} style={{ borderTop: "1px solid #eee" }}>
+                  <td>{r.invoiceNo}</td>
+                  <td>{normalizeDateOnly(r.issueDate) ?? "-"}</td>
+                  <td>{normalizeDateOnly(r.dueDate) ?? "-"}</td>
+                  <td>{money(r.totalAmount)}</td>
+                  <td>
+                    <div style={{ fontWeight: 700 }}>{progressLabels[receiptProgress(progress,r.totalAmount)]}</div>
+                    <div style={{ fontSize: 12, color: "#475569" }}>
+                      {progress.receiptCount} {t(lang, "receipt(s)", "张收据")} · {t(lang, "created", "已建")}: {money(progress.createdAmount)}
+                    </div>
+                    <div style={{ fontSize: 12, color: progress.remainingAmount > 0.01 ? "#b45309" : "#166534" }}>
+                      {t(lang, "Unreceipted", "待开收据")}: {money(progress.remainingAmount)}
+                    </div>
+                  </td>
+                  <td>
+                    <div style={{ fontSize: 12, color: "#334155" }}>
+                      {t(lang, "Approved", "已批准")}: {money(progress.approvedAmount)}
+                    </div>
+                    <div style={{ fontSize: 12, color: progress.pendingAmount > 0.01 ? "#92400e" : "#64748b" }}>
+                      {t(lang, "Approval action needed", "等待审批处理")}: {money(progress.pendingAmount)}
+                    </div>
+                    {progress.rejectedAmount > 0.01 ? (
+                      <div style={{ fontSize: 12, color: "#b91c1c" }}>
+                        {t(lang, "Rejected", "已驳回")}: {money(progress.rejectedAmount)}
+                      </div>
+                    ) : null}
+                  </td>
+                  <td>
+                    <div style={{ display: "grid", gap: 4, fontSize: 12 }}>
+                      <div style={{ fontWeight: 700, color: blocksInvoiceDeletion ? "#166534" : invoiceContractLinks.length ? "#b91c1c" : "#92400e" }}>
+                        {invoiceContractLinks.length === 0
+                          ? t(lang, "No linked contract", "未关联合同")
+                          : !blocksInvoiceDeletion
+                          ? t(lang, "Archived contract link", "已作废合同关联")
+                          : invoiceContractLinks.length === 1
+                          ? t(lang, "Linked contract active", "已关联合同")
+                          : t(lang, "Linked to multiple contracts", "多合同关联")}
+                      </div>
+                      <div style={{ color: String(r.note ?? "").includes("student-contract:") ? "#166534" : "#475569" }}>
+                        {String(r.note ?? "").includes("student-contract:")
+                          ? t(lang, "Auto from contract", "合同自动生成")
+                          : t(lang, "Manual invoice", "手动创建")}
+                      </div>
+                      {invoiceContractLinks.map((contract) => (
+                        <div key={contract.id} style={{ color: contract.status === "VOID" ? "#b91c1c" : "#475569" }}>
+                          {studentContractFlowLabel(contract.flowType)} · {studentContractStatusLabel(contract.status)}
+                        </div>
+                      ))}
+                    </div>
+                  </td>
+                  <td>{displayCreator(r.createdBy, creatorUserMap)}</td>
+                  <td>
+                    <a
+                      href={buildReceiptsCenterHref(packageId, {
+                        sourceWorkflow,
+                        receiptsBack,
+                        step: progress.pendingAmount || progress.rejectedAmount || progress.remainingAmount <= 0.01 ? "review" : "auto",
+                        invoiceId: r.id,
+
+                      })}
+                    >
+                      {progress.remainingAmount > 0.01 && !progress.pendingAmount && !progress.rejectedAmount
+                        ? t(lang,"Check payment","核对收款")
+                        : t(lang, "Review receipts", "查看收据")}
+                    </a>
+                    {progress.remainingAmount > 0.01 && !progress.pendingAmount && !progress.rejectedAmount ? (
+                      <div style={{ fontSize: 12, color: "#475569", marginTop: 4, display: "grid", gap: 2 }}>
+                        <div>
+                        {t(lang, "Next receipt", "下一张收据")}: {progress.nextReceiptNo}
+                        </div>
+                        {classic && soleSuggestedPaymentRecord ? (
+                          <div>
+                            {t(lang, "Suggested proof", "推荐凭证")}: {soleSuggestedPaymentRecord.originalFileName} {soleSuggestedPaymentRecord.paymentAmount == null ? "" : `(${money(soleSuggestedPaymentRecord.paymentAmount)})`}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </td>
+                  <td><a href={`/api/exports/parent-invoice/${encodeURIComponent(r.id)}`}>{t(lang,"Export PDF","导出 PDF")}</a></td>
+                  <td>
+                    {blocksInvoiceDeletion ? (
+                      <div style={{ fontSize: 12, color: "#92400e" }}>
+                        {t(lang, "Blocked: linked contract", "已阻止：关联合同")}
+                      </div>
+                    ) : (
+                      <details><summary>{t(lang,"Archive","归档")}</summary><InvoiceArchiveForm action={deleteInvoiceAction} lang={lang} packageId={packageId} view="billing">
+                        <input type="hidden" name="packageId" value={packageId} />
+                        <input type="hidden" name="invoiceId" value={r.id} />
+                        <input type="hidden" name="expectedUpdatedAt" value={r.updatedAt} />
+                        <input required minLength={10} maxLength={2000} name="reason" aria-label={t(lang,"Deletion review reason","删除核对原因")} placeholder={t(lang,"Reason (at least10 characters)","核对原因（至少10字）")} />
+                        <input type="hidden" name="source" value={sourceWorkflow} />
+                        <input type="hidden" name="receiptsBack" value={receiptsBack} />
+                        <button type="submit">{t(lang,"Archive incorrect draft","删除错误草稿并留档")}</button>
+                      </InvoiceArchiveForm></details>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+
+      <h3 id="receipts">{t(lang, "Receipts", "收据")}</h3>
+{classic && <>       <div style={{ marginBottom: 8 }}>
+        <a href={buildReceiptsCenterHref(packageId,{sourceWorkflow,receiptsBack,step:"review"})}>
+          {t(lang, "Open Receipt Approval Center", "打开收据审批中心")}
+        </a>
+      </div>
+</>}
+      {data.receipts.length === 0 ? (
+        <div style={{ border: "1px solid #dbeafe", borderRadius: 12, padding: "10px 12px", background: "#f8fbff", color: "#1d4ed8", display: "grid", gap: 6 }}>
+          <div style={{ fontWeight: 800 }}>{t(lang, "No receipt has been created yet", "还没有创建收据")}</div>
+          <div style={{ fontSize: 13 }}>
+            {data.invoices.length === 0
+              ? t(lang, "Create an invoice first, then return here or the receipt center to create the receipt.", "请先创建发票，然后回到这里或收据中心创建收据。")
+              : t(lang, "Use the invoice action above or open the receipt center to create the first receipt.", "可使用上方发票操作，或打开收据中心创建第一张收据。")}
+          </div>
+        </div>
+      ) : (
+        <table cellPadding={8} style={{ borderCollapse: "collapse", width: "100%" }}>
+          <thead>
+            <tr style={{ background: "#f3f4f6" }}>
+              <th align="left">Receipt No.</th>
+              <th align="left">Invoice No.</th>
+              <th align="left">Date</th>
+              <th align="left">Received From</th>
+              <th align="left">Amount Received</th>
+              <th align="left">{t(lang, "Invoice progress", "发票进度")}</th>
+              <th align="left">Finance</th>
+              <th align="left">Approval</th>
+              <th align="left">PDF</th>
+              <th align="left">Delete</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.receipts.map((r) => {
+              const approval = approvalMap.get(r.id) ?? {
+                managerApprovedBy: [],
+                financeApprovedBy: [],
+                managerRejectReason: null,
+                financeRejectReason: null,
+              };
+              const exportReady = isReceiptFinanceApproved(approval, roleCfg);
+              return (
+                <tr key={r.id} style={{ borderTop: "1px solid #eee" }}>
+                  <td>{r.receiptNo}</td>
+                  <td>{r.invoiceId ? (invoiceMap.get(r.invoiceId)?.invoiceNo ?? "-") : "-"}</td>
+                  <td>{normalizeDateOnly(r.receiptDate) ?? "-"}</td>
+                  <td>{r.receivedFrom}</td>
+                  <td>{money(r.amountReceived)}</td>
+                  <td>
+                    {r.invoiceId ? (() => {
+                      const progress = receiptProgressMap.get(r.invoiceId);
+                      if (!progress) return "-";
+                      return (
+                        <>
+                          <div style={{ fontSize: 12, color: "#334155" }}>
+                            {progress.receiptCount} {t(lang, "receipt(s)", "张收据")} · {t(lang, "created", "已建")}: {money(progress.createdAmount)}
+                          </div>
+                          <div style={{ fontSize: 12, color: progress.remainingAmount > 0.01 ? "#b45309" : "#166534" }}>
+                            {t(lang, "Unreceipted", "待开收据")}: {money(progress.remainingAmount)}
+                          </div>
+                        </>
+                      );
+                    })() : "-"}
+                  </td>
+                  <td>
+                    {roleCfg.financeApproverEmails.length === 0
+                      ? "No approver config"
+                      : `${approval.financeApprovedBy.length}/${roleCfg.financeApproverEmails.length}`}
+                    {approval.financeRejectReason ? <div style={{ color: "#b00" }}>Rejected: {approval.financeRejectReason}</div> : null}
+                    {approval.managerRejectReason ? <div style={{ color: "#b00" }}>Legacy manager rejected: {approval.managerRejectReason}</div> : null}
+                  </td>
+                  <td>
+                    <div style={{ display: "grid", gap: 4 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>
+                        {packageReceiptApprovalStateLabel(lang, approval, roleCfg)}
+                      </div>
+                      <a href={buildReceiptsCenterHref(packageId,{sourceWorkflow,receiptsBack,step:"review"})}>{t(lang,"Review approval","查看审批")}</a>
+                    </div>
+                  </td>
+                  <td>
+                    {exportReady ? (
+                      <a href={`/api/exports/parent-receipt/${encodeURIComponent(r.id)}`}>{t(lang,"Export PDF","导出 PDF")}</a>
+                    ) : (
+                      <span style={{ color: "#b45309" }}>
+                        {t(lang, "Receipt PDF available after finance approval", "收据 PDF 需财务审批完成后导出")}
+                      </span>
+                    )}
+                  </td>
+                  <td>
+                    <details><summary>{t(lang,"Review deletion","核对删除操作")}</summary><p>{pkg.student.name} · {pkg.course.name} · {r.receiptNo} · {money(r.amountReceived)}</p><form action={deleteReceiptAction}>
+                      <input type="hidden" name="packageId" value={packageId} />
+                      <input type="hidden" name="receiptId" value={r.id} />
+                      <input type="hidden" name="source" value={sourceWorkflow} />
+                      <input type="hidden" name="receiptsBack" value={receiptsBack} />
+                      <button type="submit">{t(lang,"Delete","删除")}</button>
+                    </form></details>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}</>;
+  if (classic) {
+  return (
+    <div>
+      <a href={base}>{t(lang,"New view","切换新版")}</a><h2>{t(lang, "Package Billing", "课包账单")}</h2>
+      {canReviewCorrection ? <p><a href={`${buildPackageBillingHref(packageId,{sourceWorkflow,receiptsBack})}${sourceWorkflow ? "&" : "?"}view=correction`}>{t(lang,"Review a transaction correction","核对交易纠错")}</a></p> : null}
+      <div style={{ marginBottom: 10, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <a href="/admin/packages">← {t(lang, "Back to Packages", "返回课包列表")}</a>
+        <span style={{ color: "#94a3b8" }}>·</span>
+        <a href={`/admin/finance/documents?channel=PARENT&packageId=${encodeURIComponent(packageId)}`}>{t(lang, "Full invoices & receipts", "完整发票与收据")}</a>
+        <span style={{ color: "#94a3b8" }}>·</span>
+        <a href={`/admin/finance/deleted-invoices?channel=PARENT&packageId=${encodeURIComponent(packageId)}`}>{t(lang, "Deleted draft history", "已删除草稿历史")}</a>
+        {sourceWorkflow === "receipts" ? (
+          <>
+            <span style={{ color: "#94a3b8" }}>·</span>
+            <a href={receiptsBack} style={{ fontWeight: 700 }}>
+              {t(lang, "Back to Receipt Queue", "返回收据审批队列")}
+            </a>
+          </>
+        ) : null}
+      </div>
+      {err ? <div style={{ marginBottom: 12, color: "#b00" }}>{err}</div> : null}
+      {msg ? <div style={{ marginBottom: 12, color: "#166534" }}>{msg}</div> : null}
+
+{renewal}{gate}      <div
         id="contract-flow"
         style={{
           marginBottom: 14,
@@ -1092,56 +1473,7 @@ export default async function PackageBillingPage({
           </div>
         ) : null}
       </div>
-
-      {deletedInvoiceHistory.length > 0 ? (
-        <details
-          id="deleted-invoice-history"
-          style={{
-            border: "1px dashed #cbd5e1",
-            borderRadius: 12,
-            background: "#fff",
-            padding: 14,
-            marginBottom: 14,
-          }}
-        >
-          <summary style={{ cursor: "pointer", fontWeight: 800 }}>
-            {t(lang, `Deleted invoice draft history (${deletedInvoiceHistory.length})`, `已删发票草稿记录（${deletedInvoiceHistory.length}）`)}
-          </summary>
-          <div style={{ marginTop: 12, display: "grid", gap: 10 }}>
-            <div style={{ color: "#64748b", fontSize: 13, lineHeight: 1.6 }}>
-              {t(
-                lang,
-                "Deleted draft numbers stay here for audit. Existing later invoice numbers no longer move forward after a delete. Only deleting the current month-end tail number allows the next new draft to reuse that tail slot naturally.",
-                "已删除的发票草稿编号会保留在这里供审计查看。删除后，后面已经存在的发票号不会再整体往前补；只有删掉当月尾号时，下一张新草稿才会自然补上这个尾号。"
-              )}
-            </div>
-            <div style={{ overflowX: "auto" }}>
-              <table cellPadding={8} style={{ borderCollapse: "collapse", width: "100%", minWidth: 760 }}>
-                <thead>
-                  <tr style={{ background: "#f8fafc" }}>
-                    <th align="left">{t(lang, "Deleted invoice no.", "已删发票号")}</th>
-                    <th align="left">{t(lang, "Issue date", "开票日期")}</th>
-                    <th align="left">{t(lang, "Bill to", "开票对象")}</th>
-                    <th align="left">{t(lang, "Deleted by", "删除人")}</th>
-                    <th align="left">{t(lang, "Deleted at", "删除时间")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {deletedInvoiceHistory.map((row) => (
-                    <tr key={row.id} style={{ borderTop: "1px solid #e5e7eb" }}>
-                      <td style={{ fontWeight: 700 }}>{row.invoiceNo}</td>
-                      <td>{normalizeDateOnly(row.issueDate) ?? "-"}</td>
-                      <td>{row.billTo || "-"}</td>
-                      <td>{row.deletedBy}</td>
-                      <td>{new Date(row.deletedAt).toLocaleString(lang === "ZH" ? "zh-CN" : "en-SG")}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </details>
-      ) : null}
+      {deletedHistory}
 
       {sourceWorkflow === "receipts" ? (
         <WorkflowSourceBanner
@@ -1223,7 +1555,7 @@ export default async function PackageBillingPage({
             <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>{data.receipts.length} {t(lang, "receipt(s)", "张收据")}</div>
           </div>
           <div style={{ border: "1px solid #bfdbfe", borderRadius: 10, background: "#fff", padding: "10px 12px" }}>
-            <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Still waiting", "仍待处理")}</div>
+            <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Unreceipted", "待开收据")}</div>
             <div style={{ fontWeight: 800, marginTop: 4, color: totalRemainingAmount > 0.01 ? "#b45309" : "#166534" }}>{money(totalRemainingAmount)}</div>
             <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>
               {t(lang, "Approval action needed", "等待审批处理")}: {money(totalPendingApprovalAmount)}
@@ -1232,52 +1564,12 @@ export default async function PackageBillingPage({
         </div>
       </div>
 
-      <details
-        id="create-invoice"
-        open={data.invoices.length === 0 && (!usesStudentContractFlow || !latestContract || latestContract.status === "INVOICE_CREATED" || latestContract.status === "SIGNED")}
-        style={{ marginBottom: 16, border: "1px solid #e5e7eb", borderRadius: 12, background: "#fff" }}
-      >
-        <summary style={{ cursor: "pointer", listStyle: "none", padding: "12px 14px", fontWeight: 800 }}>
-          {t(lang, "Create Invoice", "创建 Invoice")}
-        </summary>
-        <form action={createInvoiceAction} style={{ borderTop: "1px solid #e5e7eb", padding: 12 }}>
-          <input type="hidden" name="packageId" value={packageId} />
-          <input type="hidden" name="source" value={sourceWorkflow} />
-          <input type="hidden" name="receiptsBack" value={receiptsBack} />
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8 }}>
-            <label>Invoice No.
-              <input name="invoiceNo" defaultValue={defaultInvoiceNo} style={{ width: "100%" }} />
-              <div style={{ fontSize: 12, color: "#666" }}>Format: RGT-yyyymm-xxxx (editable)</div>
-            </label>
-            <label>Issue Date<input name="issueDate" type="date" defaultValue={today} style={{ width: "100%" }} /></label>
-            <label>Due Date<input name="dueDate" type="date" defaultValue={today} style={{ width: "100%" }} /></label>
-            <label>Payment Terms<input name="paymentTerms" defaultValue="Immediate" style={{ width: "100%" }} /></label>
-            <label>Course Start<input name="courseStartDate" type="date" style={{ width: "100%" }} /></label>
-            <label>Course End<input name="courseEndDate" type="date" style={{ width: "100%" }} /></label>
-            <label>Quantity<input name="quantity" type="number" min={1} defaultValue={1} style={{ width: "100%" }} /></label>
-            <label>Bill To<input name="billTo" defaultValue={pkg.student.name} style={{ width: "100%" }} /></label>
-            <label>Amount<input name="amount" type="number" step="0.01" defaultValue={pkg.paidAmount ?? ""} style={{ width: "100%" }} /></label>
-            <label>GST<input name="gstAmount" type="number" step="0.01" defaultValue={0} style={{ width: "100%" }} /></label>
-            <label>Total<input name="totalAmount" type="number" step="0.01" defaultValue={pkg.paidAmount ?? ""} style={{ width: "100%" }} /></label>
-            <label style={{ gridColumn: "1 / -1" }}>Description
-              <input name="description" defaultValue={`Course Fees for ${pkg.student.name}`} style={{ width: "100%" }} />
-            </label>
-            <label style={{ gridColumn: "1 / -1" }}>Note
-              <input name="note" style={{ width: "100%" }} />
-            </label>
-          </div>
-          <div style={{ marginTop: 8 }}>
-            <button type="submit">{t(lang, "Create Invoice", "创建 Invoice")}</button>
-          </div>
-        </form>
-      </details>
-
-      <h3 id="receipt-finance-processing">{t(lang, "Receipt Finance Processing", "收据财务处理")}</h3>
+{forms}      <h3 id="receipt-finance-processing">{t(lang, "Receipt Finance Processing", "收据财务处理")}</h3>
       <div style={{ marginBottom: 16, border: "1px solid #e5e7eb", borderRadius: 8, padding: 12, background: "#fafafa" }}>
         <div style={{ marginBottom: 8, color: "#374151" }}>
           Payment records and receipt creation are handled in the finance center with receipt approvals.
         </div>
-        {soleSuggestedPaymentRecord ? (
+        {classic && soleSuggestedPaymentRecord ? (
           <div style={{ marginBottom: 8, color: "#1e40af", fontSize: 12 }}>
             {t(lang, "Only one unlinked payment proof is currently available, so the next-receipt shortcut will carry it automatically.", "当前只有一条未绑定付款凭证，下一张收据快捷入口会自动带上它。")}
             {" "}
@@ -1289,252 +1581,54 @@ export default async function PackageBillingPage({
         </a>
       </div>
 
-      <h3 id="invoices">{t(lang, "Invoices", "Invoices")}</h3>
-      {data.invoices.length === 0 ? (
-        <div style={{ marginBottom: 16, border: "1px solid #fde68a", borderRadius: 12, padding: "10px 12px", background: "#fffbeb", color: "#92400e", display: "grid", gap: 6 }}>
-          <div style={{ fontWeight: 800 }}>{t(lang, "No invoice has been created for this package yet", "这个课包还没有创建发票")}</div>
-          <div style={{ fontSize: 13 }}>
-            {t(lang, "Open the Create Invoice section above when finance is ready to issue the first invoice.", "财务准备开第一张发票时，展开上方创建发票区块即可。")}
-          </div>
-        </div>
-      ) : (
-        <table cellPadding={8} style={{ borderCollapse: "collapse", width: "100%", marginBottom: 16 }}>
-          <thead>
-            <tr style={{ background: "#f3f4f6" }}>
-              <th align="left">Invoice No.</th>
-              <th align="left">Issue</th>
-              <th align="left">Due</th>
-              <th align="left">Total</th>
-              <th align="left">{t(lang, "Receipt progress", "收据进度")}</th>
-              <th align="left">{t(lang, "Approval snapshot", "审批快照")}</th>
-              <th align="left">{t(lang, "Contract link", "合同关联")}</th>
-              <th align="left">By</th>
-              <th align="left">{t(lang, "Action", "操作")}</th>
-              <th align="left">PDF</th>
-              <th align="left">Delete</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.invoices.map((r) => {
-              const progress = receiptProgressMap.get(r.id) ?? {
-                receiptCount: 0,
-                createdAmount: 0,
-                approvedAmount: 0,
-                pendingAmount: 0,
-                rejectedAmount: 0,
-                remainingAmount: roundMoney(r.totalAmount),
-                nextReceiptNo: `${r.invoiceNo}-RC`,
-                status: t(lang, "Receipt action needed", "待创建收据"),
-              };
-              const nextReceiptLabel = progress.nextReceiptNo.split("-").pop() ?? progress.nextReceiptNo;
-              const invoiceContractLinks = contractLinksByInvoiceId.get(r.id) ?? [];
-              const blocksInvoiceDeletion = hasNonVoidedAgreementLink(invoiceContractLinks);
-              return (
-                <tr key={r.id} style={{ borderTop: "1px solid #eee" }}>
-                  <td>{r.invoiceNo}</td>
-                  <td>{normalizeDateOnly(r.issueDate) ?? "-"}</td>
-                  <td>{normalizeDateOnly(r.dueDate) ?? "-"}</td>
-                  <td>{money(r.totalAmount)}</td>
-                  <td>
-                    <div style={{ fontWeight: 700 }}>{progress.status}</div>
-                    <div style={{ fontSize: 12, color: "#475569" }}>
-                      {progress.receiptCount} {t(lang, "receipt(s)", "张收据")} · {t(lang, "created", "已建")}: {money(progress.createdAmount)}
-                    </div>
-                    <div style={{ fontSize: 12, color: progress.remainingAmount > 0.01 ? "#b45309" : "#166534" }}>
-                      {t(lang, "remaining", "剩余")}: {money(progress.remainingAmount)}
-                    </div>
-                  </td>
-                  <td>
-                    <div style={{ fontSize: 12, color: "#334155" }}>
-                      {t(lang, "Approved", "已批准")}: {money(progress.approvedAmount)}
-                    </div>
-                    <div style={{ fontSize: 12, color: progress.pendingAmount > 0.01 ? "#92400e" : "#64748b" }}>
-                      {t(lang, "Approval action needed", "等待审批处理")}: {money(progress.pendingAmount)}
-                    </div>
-                    {progress.rejectedAmount > 0.01 ? (
-                      <div style={{ fontSize: 12, color: "#b91c1c" }}>
-                        {t(lang, "Rejected", "已驳回")}: {money(progress.rejectedAmount)}
-                      </div>
-                    ) : null}
-                  </td>
-                  <td>
-                    <div style={{ display: "grid", gap: 4, fontSize: 12 }}>
-                      <div style={{ fontWeight: 700, color: blocksInvoiceDeletion ? "#166534" : invoiceContractLinks.length ? "#b91c1c" : "#92400e" }}>
-                        {invoiceContractLinks.length === 0
-                          ? t(lang, "No linked contract", "未关联合同")
-                          : !blocksInvoiceDeletion
-                          ? t(lang, "Archived contract link", "已作废合同关联")
-                          : invoiceContractLinks.length === 1
-                          ? t(lang, "Linked contract active", "已关联合同")
-                          : t(lang, "Linked to multiple contracts", "多合同关联")}
-                      </div>
-                      <div style={{ color: String(r.note ?? "").includes("student-contract:") ? "#166534" : "#475569" }}>
-                        {String(r.note ?? "").includes("student-contract:")
-                          ? t(lang, "Auto from contract", "合同自动生成")
-                          : t(lang, "Manual invoice", "手动创建")}
-                      </div>
-                      {invoiceContractLinks.map((contract) => (
-                        <div key={contract.id} style={{ color: contract.status === "VOID" ? "#b91c1c" : "#475569" }}>
-                          {studentContractFlowLabel(contract.flowType)} · {studentContractStatusLabel(contract.status)}
-                        </div>
-                      ))}
-                    </div>
-                  </td>
-                  <td>{displayCreator(r.createdBy, creatorUserMap)}</td>
-                  <td>
-                    <a
-                      href={buildReceiptsCenterHref(packageId, {
-                        sourceWorkflow,
-                        receiptsBack,
-                        step: "create",
-                        invoiceId: r.id,
-                        paymentRecordId: soleSuggestedPaymentRecord && progress.remainingAmount > 0.01 ? soleSuggestedPaymentRecord.id : "",
-                      })}
-                    >
-                      {progress.remainingAmount > 0.01
-                        ? t(lang, `Create ${nextReceiptLabel}`, `创建 ${nextReceiptLabel}`)
-                        : t(lang, "Review receipts", "查看收据")}
-                    </a>
-                    {progress.remainingAmount > 0.01 ? (
-                      <div style={{ fontSize: 12, color: "#475569", marginTop: 4, display: "grid", gap: 2 }}>
-                        <div>
-                        {t(lang, "Next receipt", "下一张收据")}: {progress.nextReceiptNo}
-                        </div>
-                        {soleSuggestedPaymentRecord ? (
-                          <div>
-                            {t(lang, "Suggested proof", "推荐凭证")}: {soleSuggestedPaymentRecord.originalFileName} {soleSuggestedPaymentRecord.paymentAmount == null ? "" : `(${money(soleSuggestedPaymentRecord.paymentAmount)})`}
-                          </div>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </td>
-                  <td><a href={`/api/exports/parent-invoice/${encodeURIComponent(r.id)}`}>Export PDF</a></td>
-                  <td>
-                    {blocksInvoiceDeletion ? (
-                      <div style={{ fontSize: 12, color: "#92400e" }}>
-                        {t(lang, "Blocked: linked contract", "已阻止：关联合同")}
-                      </div>
-                    ) : (
-                      <InvoiceArchiveForm action={deleteInvoiceAction} lang={lang} packageId={packageId} view="billing">
-                        <input type="hidden" name="packageId" value={packageId} />
-                        <input type="hidden" name="invoiceId" value={r.id} />
-                        <input type="hidden" name="expectedUpdatedAt" value={r.updatedAt} />
-                        <input required minLength={10} maxLength={2000} name="reason" aria-label={t(lang,"Deletion review reason","删除核对原因")} placeholder={t(lang,"Reason (at least10 characters)","核对原因（至少10字）")} />
-                        <input type="hidden" name="source" value={sourceWorkflow} />
-                        <input type="hidden" name="receiptsBack" value={receiptsBack} />
-                        <button type="submit">{t(lang,"Archive incorrect draft","删除错误草稿并留档")}</button>
-                      </InvoiceArchiveForm>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-
-      <h3 id="receipts">{t(lang, "Receipts", "收据")}</h3>
-      <div style={{ marginBottom: 8 }}>
-        <a href={receiptsCenterHref}>
-          {t(lang, "Open Receipt Approval Center", "打开收据审批中心")}
-        </a>
-      </div>
-      {data.receipts.length === 0 ? (
-        <div style={{ border: "1px solid #dbeafe", borderRadius: 12, padding: "10px 12px", background: "#f8fbff", color: "#1d4ed8", display: "grid", gap: 6 }}>
-          <div style={{ fontWeight: 800 }}>{t(lang, "No receipt has been created yet", "还没有创建收据")}</div>
-          <div style={{ fontSize: 13 }}>
-            {data.invoices.length === 0
-              ? t(lang, "Create an invoice first, then return here or the receipt center to create the receipt.", "请先创建发票，然后回到这里或收据中心创建收据。")
-              : t(lang, "Use the invoice action above or open the receipt center to create the first receipt.", "可使用上方发票操作，或打开收据中心创建第一张收据。")}
-          </div>
-        </div>
-      ) : (
-        <table cellPadding={8} style={{ borderCollapse: "collapse", width: "100%" }}>
-          <thead>
-            <tr style={{ background: "#f3f4f6" }}>
-              <th align="left">Receipt No.</th>
-              <th align="left">Invoice No.</th>
-              <th align="left">Date</th>
-              <th align="left">Received From</th>
-              <th align="left">Amount Received</th>
-              <th align="left">{t(lang, "Invoice progress", "发票进度")}</th>
-              <th align="left">Finance</th>
-              <th align="left">Approval</th>
-              <th align="left">PDF</th>
-              <th align="left">Delete</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.receipts.map((r) => {
-              const approval = approvalMap.get(r.id) ?? {
-                managerApprovedBy: [],
-                financeApprovedBy: [],
-                managerRejectReason: null,
-                financeRejectReason: null,
-              };
-              const exportReady = isReceiptFinanceApproved(approval, roleCfg);
-              return (
-                <tr key={r.id} style={{ borderTop: "1px solid #eee" }}>
-                  <td>{r.receiptNo}</td>
-                  <td>{r.invoiceId ? (invoiceMap.get(r.invoiceId)?.invoiceNo ?? "-") : "-"}</td>
-                  <td>{normalizeDateOnly(r.receiptDate) ?? "-"}</td>
-                  <td>{r.receivedFrom}</td>
-                  <td>{money(r.amountReceived)}</td>
-                  <td>
-                    {r.invoiceId ? (() => {
-                      const progress = receiptProgressMap.get(r.invoiceId);
-                      if (!progress) return "-";
-                      return (
-                        <>
-                          <div style={{ fontSize: 12, color: "#334155" }}>
-                            {progress.receiptCount} {t(lang, "receipt(s)", "张收据")} · {t(lang, "created", "已建")}: {money(progress.createdAmount)}
-                          </div>
-                          <div style={{ fontSize: 12, color: progress.remainingAmount > 0.01 ? "#b45309" : "#166534" }}>
-                            {t(lang, "remaining", "剩余")}: {money(progress.remainingAmount)}
-                          </div>
-                        </>
-                      );
-                    })() : "-"}
-                  </td>
-                  <td>
-                    {roleCfg.financeApproverEmails.length === 0
-                      ? "No approver config"
-                      : `${approval.financeApprovedBy.length}/${roleCfg.financeApproverEmails.length}`}
-                    {approval.financeRejectReason ? <div style={{ color: "#b00" }}>Rejected: {approval.financeRejectReason}</div> : null}
-                    {approval.managerRejectReason ? <div style={{ color: "#b00" }}>Legacy manager rejected: {approval.managerRejectReason}</div> : null}
-                  </td>
-                  <td>
-                    <div style={{ display: "grid", gap: 4 }}>
-                      <div style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>
-                        {packageReceiptApprovalStateLabel(lang, approval, roleCfg)}
-                      </div>
-                      <a href={receiptsCenterHref}>Go to Approval</a>
-                    </div>
-                  </td>
-                  <td>
-                    {exportReady ? (
-                      <a href={`/api/exports/parent-receipt/${encodeURIComponent(r.id)}`}>Export PDF</a>
-                    ) : (
-                      <span style={{ color: "#b45309" }}>
-                        {t(lang, "Receipt PDF available after finance approval", "收据 PDF 需财务审批完成后导出")}
-                      </span>
-                    )}
-                  </td>
-                  <td>
-                    <form action={deleteReceiptAction}>
-                      <input type="hidden" name="packageId" value={packageId} />
-                      <input type="hidden" name="receiptId" value={r.id} />
-                      <input type="hidden" name="source" value={sourceWorkflow} />
-                      <input type="hidden" name="receiptsBack" value={receiptsBack} />
-                      <button type="submit">{t(lang,"Delete","删除")}</button>
-                    </form>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
+{records}</div>); }
+  return <div className={ui.page}>
+    <div className={ui.bar}><a href={sourceWorkflow==="receipts"?receiptsBack:finance?"/admin/finance/workbench":studentHref}>← {sourceWorkflow==="receipts"?t(lang,"Receipt queue","返回收据队列"):finance?t(lang,"Finance workbench","财务工作台"):t(lang,"Student packages","学生课时与费用")}</a>
+    {!finance&&<a href="/admin/packages">{t(lang,"All packages","课包列表")}</a>}
+    <a href={base+more+"view=classic"}>{t(lang,"Classic view","切换旧版")}</a></div>
+    <h2>{pkg.student.name} · {pkg.course.name}　{t(lang,"Package billing","课包账单")}</h2>
+    {err&&<p role="alert" style={{color:"#ad2431"}}>{err}</p>}{msg&&<p role="status">{msg}</p>}
+    <div className={ui.facts}>
+      <div><span>{t(lang,"Remaining","剩余课时")}</span><strong>{pkg.type==="MONTHLY"?t(lang,"Monthly","月包"):units(pkg.remainingMinutes)}</strong><span>{pkg.type==="HOURS"?t(lang,"Total","总量")+" "+units(pkg.totalMinutes):null}</span></div>
+      <div><span>{t(lang,"Scheduling approval","排课审批")}</span><strong>{pkg.status==="ACTIVE"?t(lang,packageFinanceGateLabel(pkg.financeGateStatus),packageFinanceGateLabelZh(pkg.financeGateStatus)):pkg.status}</strong><span>{t(lang,"Subject to lesson checks","实际排课仍需通过课次校验")}</span></div>
+      <div><span>{t(lang,"Contract","合同")}</span><strong>{contractState}</strong><span>{latestContract?.invoiceNo}</span></div>
+      <div><span>{t(lang,"Collection","收款进度")}</span><strong>{collection}</strong><span>{t(lang,"Approved","已审批")} SGD {money(approved)}</span></div>
     </div>
-  );
+    <div className={ui.task}><div><strong>{corrected?t(lang,"Hours adjusted. Do not repost.","课时已更正，请勿重复加课时。"):finance?collection:contractState}</strong>
+      <small>{!states.length?t(lang,"Check the purchase and contract before invoicing.","请先核对购买记录与合同，再决定是否开票。"):paid?t(lang,"All invoice amounts covered by approved receipts.","已审批收款已覆盖全部发票。"):finance?t(lang,"Check payment evidence and pending receipts before requesting payment.","请先核实到账、凭证及在审收据，避免重复催款。"):t(lang,"Finance to verify collection. Scheduling approval is separate.","收款由财务核对，排课审批单独判断。")}</small></div><a href={task[1]}>{task[0]} →</a></div>
+    <BillingTabs labels={[t(lang,"Progress","当前进度"),t(lang,"Contract & renewal","合同与续费"),t(lang,"Invoices & payments","发票与收款"),finance?t(lang,"Hours check","课时核对"):t(lang,"Hours ledger","课时流水")]}>
+      <div id="progress">{gate}{renewal}</div>
+      <div id="contract-flow"><h3>{contractState}</h3>
+        {latestContract?.signedAt && <p>{t(lang,"Signed","签署时间")} · {formatBusinessDateTime(latestContract.signedAt)}</p>}
+        <p>{usesStudentContractFlow?t(lang,"For an additional purchase, check open renewals first. Corrections apply to an existing version.","另购课时请先查看在办续费。更正合同只适用于原有版本。"):t(lang,"Use partner settlement.","请按合作方结算流程处理。")}</p>
+        {usesStudentContractFlow && !finance ? (
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            <a href={buildPackageContractHref(packageId, { sourceWorkflow, receiptsBack })} style={{ fontWeight: 700 }}>
+              {t(lang, "Open contract workspace", "打开合同工作台")}
+            </a>
+            {latestContract?.signedPdfPath ? (
+              <a href={`/api/exports/student-contract/${encodeURIComponent(latestContract.id)}?download=1`}>
+                {t(lang, "Download latest signed PDF", "下载最新已签 PDF")}
+              </a>
+            ) : null}
+          </div>
+        ) : null}
+
+      {usesStudentContractFlow && <p><a href={renewalHref}>{t(lang,"Renewal follow-up","续费跟进")}</a></p>}</div>
+      <div id="receipt-finance-processing">
+        <div className={ui.tools}><b>{t(lang,"Invoice total","发票合计")} SGD {money(totalInvoiceAmount)}</b><span>{t(lang,"Approved","已审批")} SGD {money(approved)}</span><span>{t(lang,"Pending approval","待审批")} SGD {money(totalPendingApprovalAmount)}</span><span>{t(lang,"Not yet covered by approved receipts","尚未由已审批收款覆盖")} SGD {money(unpaid)}</span></div>
+        <div className={ui.tools}><a href={buildReceiptsCenterHref(packageId,{sourceWorkflow,receiptsBack,step:"auto"})}>{t(lang,"Receipt center","收据中心")}</a>
+        <a href={`/api/exports/parent-statement/${encodeURIComponent(packageId)}`}>{t(lang,"Statement PDF","对账单 PDF")}</a></div>
+        {forms}{records}
+      {deletedHistory}
+
+
+      </div>
+      <div id="hours">{finance ? <><p>{t(lang,"Remaining","剩余")} {units(pkg.remainingMinutes)}</p>
+        <a href={base+more+"view=correction"}>{t(lang,"Verify package facts and approved receipts","核对课包事实与已审批收据")}</a></> : <><h3>{t(lang,"Recent movements · latest 20","最近课时变动 · 最多 20 条")}</h3>
+        {movements.map(row=><p key={row.id}>{formatBusinessDateTime(row.createdAt)}　{row.correctionEntry?t(lang,"Correction","权益更正"):({PURCHASE:t(lang,"Purchase","购入"),DEDUCT:t(lang,"Deduction","扣减"),ROLLBACK:t(lang,"Rollback","退回"),ADJUST:t(lang,"Adjustment","调整"),GIFT:t(lang,"Gift","赠送")} as Record<string,string>)[row.kind]??row.kind}　<b>{row.deltaMinutes>0?"+":""}{units(row.deltaMinutes)}</b> {row.correctionSources.length?t(lang,"Correction linked","有关联更正"):""}</p>)}
+        <a href={ledgerHref}>{t(lang,"Full ledger and balances","查看完整流水和逐笔余额")}</a></>}</div>
+    </BillingTabs>
+    <details><summary>{t(lang,"More · documents and corrections","更多操作 · 单据与纠错")}</summary>{documents}</details>
+  </div>;
 }

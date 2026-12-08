@@ -96,17 +96,18 @@ function fmtDate(value: string | null) {
 }
 
 export default function RenewalWorkbenchClient({
-  initialTasks,
+  finance=false, studentId="", packageId="", initialTasks,
   initialCohortCounts,
   operationsOnly,
   lang = "BILINGUAL",
 }: {
-  initialTasks: RenewalTask[];
+  finance?:boolean; studentId?:string; packageId?:string; initialTasks: RenewalTask[];
   initialCohortCounts: { BOSS_OTHER: number; XDF: number };
   operationsOnly: boolean;
   lang?: Lang;
 }) {
   const label = (en: string, zh: string) => lang === "EN" ? en : lang === "ZH" ? zh : `${en} / ${zh}`;
+  const scope=studentId?"&"+new URLSearchParams({studentId,packageId}).toString():"";
   const [tasks, setTasks] = useState(initialTasks);
   const [cohort, setCohort] = useState<"BOSS_OTHER" | "XDF">("BOSS_OTHER");
   const [cohortCounts, setCohortCounts] = useState(initialCohortCounts);
@@ -129,7 +130,7 @@ export default function RenewalWorkbenchClient({
   async function load(status = filter, nextCohort = cohort) {
     setFilter(status);
     setCohort(nextCohort);
-    const response = await fetch(`/api/admin/renewals?status=${encodeURIComponent(status)}&cohort=${nextCohort}&limit=300`, { cache: "no-store" });
+    const response = await fetch(`/api/admin/renewals?status=${encodeURIComponent(status)}&cohort=${nextCohort}&limit=300${scope}`, { cache: "no-store" });
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data.message || "加载失败");
     setTasks(data.tasks || []);
@@ -141,7 +142,7 @@ export default function RenewalWorkbenchClient({
     setBusyId("scan");
     setMessage("");
     try {
-      const response = await fetch(`/api/admin/renewals?cohort=${cohort}`, { method: "POST" });
+      const response = await fetch(`/api/admin/renewals?cohort=${cohort}${scope}`, { method: "POST" });
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.message || "扫描失败");
       setFilter("OPEN");
@@ -244,14 +245,18 @@ export default function RenewalWorkbenchClient({
         <div data-tone="success"><span>已进入续费流程</span><strong>{summary.confirmed}</strong></div>
       </section>
 
-      <section className={styles.cohorts} aria-label="学生来源队列">
+      {studentId ? <div style={{display:"flex",gap:16,flexWrap:"wrap"}}>
+        <strong>{packageId?label("This package only","仅当前课包"):label("This student only","仅当前学生")} · {tasks[0]?.studentName}</strong>
+        <a href={packageId?`/admin/packages/${encodeURIComponent(packageId)}/billing#contract-flow`:finance?"/admin/finance/workbench":`/admin/students/${encodeURIComponent(studentId)}?focus=packages`}>{label("Back to packages","返回课包")}</a>
+        <a href="/admin/renewals">{label("All students","全部学生")}</a>
+      </div> : <section className={styles.cohorts} aria-label="学生来源队列">
         <button data-active={cohort === "BOSS_OTHER"} onClick={() => load(filter, "BOSS_OTHER").catch((error) => setMessage(error.message))}>
           <span>博思及其他</span><strong>{cohortCounts.BOSS_OTHER}</strong>
         </button>
         <button data-active={cohort === "XDF"} onClick={() => load(filter, "XDF").catch((error) => setMessage(error.message))}>
           <span>新东方学生</span><strong>{cohortCounts.XDF}</strong>
         </button>
-      </section>
+      </section>}
 
       <section className={styles.toolbar}>
         <div className={styles.filters}>
@@ -345,9 +350,9 @@ export default function RenewalWorkbenchClient({
                       {row.evidenceUrl ? <a href={row.evidenceUrl} target="_blank">查看已上传截图</a> : <span className={styles.required}>确认已发送前必须上传截图</span>}
                       <div className={styles.quickActions}>
                         <button disabled={!row.evidenceUrl || financialStage} onClick={() => save(row, "PARENT_NOTIFIED")}>确认已通知{row.communicationAudience}</button>
-                        {!operationsOnly ? <a href={`/admin/packages/${row.packageId}/contract`}>创建/查看续费合同</a> : null}
+                        {!finance && !operationsOnly ? <a href={`/admin/packages/${row.packageId}/contract`}>创建/查看续费合同</a> : null}
                         {!operationsOnly ? <a href={`/admin/packages/${row.packageId}/billing`}>进入账单与收款</a> : null}
-                        <a href={`/admin/students/${row.studentId}`}>查看学生详情</a>
+                        {!finance && <a href={`/admin/students/${row.studentId}?focus=packages`}>查看学生详情</a>}
                       </div>
                     </div>
                   </div>

@@ -16,10 +16,15 @@ test("feedback attachment migration is additive and isolated", async () => {
 test("teacher feedback supports parent-visible and internal attachments", async () => {
   const markup = await source("miniapp/boss-academic-parent/pages/staff-session-detail/staff-session-detail.wxml");
   const route = await source("app/api/miniapp/staff/schedule/[sessionId]/feedback/attachments/route.ts");
-  assert.match(markup, /作业与课堂附件/);
+  const picker = await source("miniapp/boss-academic-parent/pages/staff-session-detail/staff-session-detail.js");
+  const upload = await source("lib/lesson-homework-files.ts");
+  assert.match(markup, /作业电子版/);
+  assert.match(markup, /changeAttachmentAudience/);
   assert.match(markup, /家长可见/);
-  assert.match(markup, /仅员工可见/);
-  assert.match(route, /toUpperCase\(\) === "INTERNAL" \? "INTERNAL" : "PARENT"/);
+  assert.match(picker, /mode: "internal", label: "仅员工可见"/);
+  assert.match(route, /uploadLessonHomework\(req, sessionId, auth.user/);
+  assert.match(upload, /audience === "internal" \? "INTERNAL" : "PARENT"/);
+  assert.match(upload, /!studentIds.includes\(studentId\)/);
   assert.match(route, /canManageMiniappSchedulingCoordination/);
 });
 

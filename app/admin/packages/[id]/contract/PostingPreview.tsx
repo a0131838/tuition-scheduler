@@ -15,7 +15,7 @@ export default function PostingPreview(p: {
   selected?: string | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [state, set] = useState({ minutes: 0, add: 0, invoice: "", error: "" });
+  const [state, set] = useState({ minutes: 0, add: 0, fee: 0, invoice: "", error: "" });
   useEffect(() => {
     const form = ref.current?.closest("form");
     if (!form) return;
@@ -54,6 +54,7 @@ export default function PostingPreview(p: {
       field?.setCustomValidity(error);
       set({
         minutes,
+        fee,
         add,
         invoice: invoice?.number ?? (link ? "—" : "新开 / New"),
         error,
@@ -105,7 +106,7 @@ export default function PostingPreview(p: {
       </strong>
       <div>
         课包总量 / Total {p.total} min · 合同 / Contract {state.minutes} min ·
-        发票 / Invoice {state.invoice}
+        发票 / Invoice {state.invoice} · 合同金额 / Fee SGD {Number.isFinite(state.fee) ? state.fee.toFixed(2) : "—"}
       </div>
       {state.error ? (
         <b role="alert">{state.error}</b>

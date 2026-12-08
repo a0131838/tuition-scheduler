@@ -724,8 +724,8 @@ export default async function PackageContractPage({
                               ? t(lang, "The formal sign link is ready. If you change the draft below, the sign link will be regenerated.", "正式签字链接已准备好。如果修改下方合同内容，需要重新生成签字链接。")
                               : latestContract.status === "INVOICE_CREATED"
                                 ? latestContract.flowType === "RENEWAL"
-                                  ? t(lang, "Parent signing is complete. The renewal hours have been added to the package and the linked invoice draft is ready for billing.", "家长签字已完成，续费课时已经加回课包，对应发票草稿也已生成，可以继续后续收费流程。")
-                                  : t(lang, "Parent signing is complete and the linked invoice draft is ready for the billing workflow.", "家长签字已完成，对应发票草稿也已生成，可以继续后续收费流程。")
+                                  ? t(lang, "Signed and linked to billing. Check the ledger for net hours after corrections.", "已签署并关联发票，更正后的有效课时以流水为准。")
+                                  : t(lang,"Signed and linked to billing.","已签署并关联发票。")
                                 : t(lang, "This contract is archived or closed. Create a new one only if a new contract version is truly needed.", "当前合同已经完成或关闭。只有确实需要新版本时，才重新创建。")}
                     </div>
                   </div>
@@ -775,7 +775,7 @@ export default async function PackageContractPage({
                           ? `${contractParentInfo.parentFullNameEn} · ${contractParentInfo.phone} · ${contractParentInfo.email}`
                           : t(lang, "This renewal contract reuses the latest signed parent profile on the student record.", "当前续费合同会复用该学生最近一次已确认的家长资料。")}
                         <br />
-                        {renewalException?.status === "ACTIVATED"
+                        {latestContract.signedAt ? t(lang,"Signature complete. No repeat signature required.","已完成签署，无需重复签字。") : renewalException?.status === "ACTIVATED"
                           ? t(lang, "Finance has linked the current invoice and added these renewal hours after management approval and full cash verification. The parent's signature is still pending; signing later will not add hours again.", "财务已在本次管理审批和足额现金核验后关联发票、增加续费课时。家长仍待补签；之后签署不会再次增加课时。")
                           : t(lang, "After the parent signs, the system will auto-create or link the chosen invoice and add the renewal hours to this package.", "家长签字后，系统会按所选方式新建或关联发票，并把续费课时加入当前课包。")}
                       </div>
@@ -783,7 +783,8 @@ export default async function PackageContractPage({
                   )}
 
                   <div style={{ border: "1px solid #dbeafe", borderRadius: 12, background: "#fff", padding: "12px 14px", display: "grid", gap: 8 }}>
-                    <div style={{ fontSize: 12, color: "#64748b" }}>{t(lang, "Formal sign link", "正式签字链接")}</div>
+                    <div style={{ fontSize: 12, color: "#64748b" }}>{latestContract.signedAt ? t(lang,"Signed documents","已签文件") : t(lang, "Formal sign link", "正式签字链接")}</div>
+                    <details open={!latestContract.signedAt}><summary>{latestContract.signedAt ? t(lang,"Original signing link (history)","原签署链接（历史）") : t(lang,"Signing progress","签署进度")}</summary>
                     <div style={{ fontWeight: 700 }}>
                       {latestContract.signToken
                         ? latestContract.signExpiresAt
@@ -819,6 +820,7 @@ export default async function PackageContractPage({
                           />
                         </>
                       ) : null}
+                    </div></details><div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
                       {latestContract.contractSnapshot ? (
                         <a href={`/api/exports/student-contract/${encodeURIComponent(latestContract.id)}`} target="_blank" rel="noreferrer">
                           {t(lang, "Preview contract PDF", "预览合同 PDF")}
@@ -1062,10 +1064,10 @@ export default async function PackageContractPage({
                       {t(
                         lang,
                         latestContract.invoiceId
-                          ? "The parent has finished signing. The billing lane now has a linked invoice draft for the next finance steps."
+                          ? "Signed. Review the linked invoice and collection status separately."
                           : "The parent has finished signing. The old invoice draft has already been removed, so this signed version now stays in history while you prepare the corrected contract version.",
                         latestContract.invoiceId
-                          ? "家长已经完成签字，系统也已经把对应发票草稿接回当前课包的收费流程。"
+                          ? "家长已签署，请分别核对关联发票与收款进度。"
                           : "家长已经完成签字。旧发票草稿已删除，这份已签版本会保留在历史里，接下来请创建更正合同版本。"
                       )}
                     </div>
@@ -1167,6 +1169,23 @@ export default async function PackageContractPage({
                 </div>
 
                 {contractIsTerminal(latestContract.status) ? (
+                  <>
+                      {hasRenewalContractParentInfo && (latestContract.flowType === "NEW_PURCHASE" || (!fullCareWorkspace && credit.ordinary && latestContract.contractMode==="TUITION_AGREEMENT" && !!latestContract.signedAt && pkg.status==="ACTIVE")) ? (
+                        <form action={createContractDraftAction}>
+                          <input type="hidden" name="packageId" value={packageId} />
+                          <input type="hidden" name="studentId" value={pkg.studentId} />
+                          <input type="hidden" name="flowType" value="RENEWAL" />
+                          <input type="hidden" name="contractMode" value={StudentContractMode.TUITION_AGREEMENT} />
+                          <input type="hidden" name="source" value={sourceWorkflow} />
+                          <input type="hidden" name="receiptsBack" value={receiptsBack} />
+                          <input type="hidden" name="workspace" value={contractWorkspace} />
+                          <button type="submit" style={{ padding: "8px 12px", borderRadius: 10, border: "1px solid #166534", background: "#f0fdf4", color: "#166534", fontWeight: 700 }}>
+                            {t(lang, "Additional purchase · prepare renewal draft", "另购课时 · 准备续费草稿")}
+                          </button>
+                        </form>
+                      ) : null}
+                  <details><summary style={{cursor:"pointer",fontWeight:700}}>{t(lang,"More · Correct or void this version","更多操作 · 更正或作废本版合同")}</summary>
+                  <p>{pkg.student.name} · {pkg.course.name} · {latestContract.invoiceNo ?? "—"} — {t(lang,"For a correction only, stop and consult Finance if the signature preview adds hours. Verify the invoice and receipts separately.","更正前请核对原发票、收据和课时。如仅更正资料，签署预览有新增课时时请停止并联系财务。")}</p>
                   <div style={{ border: "1px solid #fecaca", borderRadius: 12, background: "#fff7f7", padding: 14, display: "grid", gap: 10 }}>
                     <div style={{ fontWeight: 800, color: "#991b1b" }}>{t(lang, "Need a corrected contract version?", "需要更正这份合同吗？")}</div>
                     <div style={{ color: "#7f1d1d", fontSize: 13, lineHeight: 1.6 }}>
@@ -1197,20 +1216,20 @@ export default async function PackageContractPage({
                           {t(lang, "Void signed contract only", "仅作废已签合同")}
                         </button>
                       </ContractVoidForm>
-                      {hasRenewalContractParentInfo && latestContract.flowType === "NEW_PURCHASE" ? (
-                        <form action={createContractDraftAction}>
-                          <input type="hidden" name="packageId" value={packageId} />
-                          <input type="hidden" name="studentId" value={pkg.studentId} />
-                          <input type="hidden" name="flowType" value="RENEWAL" />
-                          <input type="hidden" name="contractMode" value={StudentContractMode.TUITION_AGREEMENT} />
-                          <input type="hidden" name="source" value={sourceWorkflow} />
-                          <input type="hidden" name="receiptsBack" value={receiptsBack} />
-                          <input type="hidden" name="workspace" value={contractWorkspace} />
-                          <button type="submit" style={{ padding: "8px 12px", borderRadius: 10, border: "1px solid #166534", background: "#f0fdf4", color: "#166534", fontWeight: 700 }}>
-                            {t(lang, "Create renewal contract", "创建续费合同")}
-                          </button>
-                        </form>
-                      ) : null}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
                       <form action={createContractDraftAction}>
                         <input type="hidden" name="packageId" value={packageId} />
                         <input type="hidden" name="studentId" value={pkg.studentId} />
@@ -1222,12 +1241,13 @@ export default async function PackageContractPage({
                         <input type="hidden" name="workspace" value={contractWorkspace} />
                         <button type="submit" style={{ padding: "8px 12px", borderRadius: 10, border: "1px solid #991b1b", background: "#991b1b", color: "#fff", fontWeight: 700 }}>
                           {latestContract.flowType === "RENEWAL"
-                            ? t(lang, "Create replacement renewal contract", "创建新的续费合同版本")
+                            ? t(lang, "Correct this renewal contract", "更正本次续费合同")
                             : t(lang, "Create replacement first-purchase contract", "创建新的首购合同版本")}
                         </button>
                       </form>
                     </div>
                   </div>
+                  </details></>
                 ) : null}
               </>
             ) : (

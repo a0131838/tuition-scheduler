@@ -18,7 +18,9 @@ export async function GET(req: Request) {
   const cohort = cohortFrom(url.searchParams.get("cohort"));
   const rows = await listRenewalTasks({
     status,
-    cohort,
+    studentId:url.searchParams.get("studentId") || undefined,
+    packageId:url.searchParams.get("packageId") || undefined,
+    cohort:url.searchParams.get("studentId") ? undefined : cohort,
     limit: Number(url.searchParams.get("limit") ?? 300),
   });
   return Response.json({ ok: true, tasks: rows.map(renewalTaskDto), cohortCounts: await getRenewalCohortCounts(status) });
@@ -29,7 +31,7 @@ export async function POST(req: Request) {
   const url = new URL(req.url);
   const cohort = cohortFrom(url.searchParams.get("cohort"));
   const result = await syncRenewalTasks(user);
-  const rows = await listRenewalTasks({ status: "OPEN", cohort, limit: 300 });
+  const rows = await listRenewalTasks({ status: "OPEN", cohort:url.searchParams.get("studentId") ? undefined : cohort, studentId:url.searchParams.get("studentId") || undefined, packageId:url.searchParams.get("packageId") || undefined, limit:300 });
   return Response.json({
     ok: true,
     sync: { created: result.created, updated: result.updated, resolved: result.resolved },

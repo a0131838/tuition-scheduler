@@ -499,6 +499,8 @@ export async function syncRenewalTasks(actor?: RenewalActor) {
 }
 
 export async function listRenewalTasks(input?: {
+  studentId?: string;
+  packageId?: string;
   status?: string;
   ownerUserId?: string | null;
   limit?: number;
@@ -509,6 +511,8 @@ export async function listRenewalTasks(input?: {
   if (status === "OPEN") where.completedAt = null;
   else if (status === "COMPLETED") where.completedAt = { not: null };
   else where.status = status;
+  if (input?.studentId) where.studentId = input.studentId;
+  if (input?.packageId) where.packageId = input.packageId;
   if (input?.ownerUserId) where.OR = [{ ownerUserId: input.ownerUserId }, { ownerUserId: null }];
   if (input?.cohort === "XDF") {
     where.student = { sourceChannel: { name: LEGACY_XDF_SOURCE_CHANNEL_NAME } };

@@ -4,12 +4,15 @@ import { requireRenewalCenterUser } from "@/lib/renewal-access";
 import RenewalWorkbenchClient from "./RenewalWorkbenchClient";
 import Link from "next/link";
 
-export default async function RenewalWorkbenchPage() {
+export default async function RenewalWorkbenchPage({searchParams}:{searchParams:Promise<{studentId?:string;packageId?:string}>}) {
   const user = await requireRenewalCenterUser();
   const lang = await getLang();
+  const sp=await searchParams;
+  const studentId=typeof sp.studentId==="string"?sp.studentId:"";
+  const packageId=studentId && typeof sp.packageId==="string"?sp.packageId:"";
   if (!user.isObserver) await syncRenewalTasks(user);
   const [rows, cohortCounts] = await Promise.all([
-    listRenewalTasks({ status: "OPEN", cohort: "BOSS_OTHER", limit: 300 }),
+    listRenewalTasks({ status: "OPEN", studentId, packageId, cohort: studentId ? undefined : "BOSS_OTHER", limit: 300 }),
     getRenewalCohortCounts("OPEN"),
   ]);
   return (
@@ -31,6 +34,7 @@ export default async function RenewalWorkbenchPage() {
       </section>
       <RenewalWorkbenchClient
         lang={lang}
+        finance={user.role==="FINANCE"} studentId={studentId} packageId={packageId}
         initialTasks={rows.map(renewalTaskDto)}
         initialCohortCounts={cohortCounts}
         operationsOnly={user.operationsAdmin}

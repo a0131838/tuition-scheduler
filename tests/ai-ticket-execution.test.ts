@@ -118,7 +118,9 @@ test("whole-month scheduling rejects conflicts inside the proposed batch before 
 test("AI package intake reuses a linked student and correction has no generic write command", () => {
   const intakeSource = readFileSync(new URL("../lib/student-parent-intake.ts", import.meta.url), "utf8");
   const gatewaySource = readFileSync(new URL("../lib/ai-ticket-case-execution.ts", import.meta.url), "utf8");
-  assert.match(intakeSource, /current\.studentId\s*\?\s*await tx\.student\.update/);
+  assert.match(intakeSource, /FOR UPDATE[\s\S]*?locked\s*=\s*await tx\.studentParentIntake\.findUniqueOrThrow/);
+  assert.match(intakeSource, /where: \{ id: locked\.studentId \}/);
+  assert.match(intakeSource, /locked\.studentId\s*\?\s*await tx\.student\.update/);
   assert.doesNotMatch(gatewaySource, /RAW_SQL|UPDATE_ANY_FIELD|attendance\.update|coursePackage\.update/);
   assert.match(gatewaySource, /OPERATION_CORRECTION_REVIEW/);
 });

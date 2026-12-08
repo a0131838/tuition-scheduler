@@ -1,3 +1,4 @@
+import { renewalCreditDisplay } from "./package-workflow-display";
 import type { Prisma } from "@prisma/client";
 import { getApprovalRoleConfig } from "@/lib/approval-flow";
 import { getParentReceiptApprovalMap } from "@/lib/parent-receipt-approval";
@@ -108,7 +109,7 @@ export async function loadRenewalPaymentOverview(input: {
   }) : null;
 
   return {
-    current, cashCandidates, canOpenCash, exception, activeOrder, invoiceApproval: invoiceApproval?.status ?? null,
+    creditDisplay: renewalCreditDisplay(entries, minutes), current, cashCandidates, canOpenCash, exception, activeOrder, invoiceApproval: invoiceApproval?.status ?? null,
     invoiceUsedElsewhere: Boolean(matched && usedInvoices.has(matched.id)),
     minutes, postedMinutes, posted: postedMinutes >= minutes || Boolean(activeOrder?.activatedAt && entries.length &&
       entries.every(row => !row.correctionSources.some(correction => correction.unit === "MINUTES" && correction.deltaUnits < 0))),

@@ -1,3 +1,4 @@
+import { RENEWAL_STATUS_LABELS } from "@/lib/renewal-management";
 import StudentPlanner, { WorkspaceNavigation } from "./_components/StudentPlanner";
 import ui from "./_components/student-workspace.module.css";
 import { roomReservationConflict } from "@/lib/room-reservation-conflict";
@@ -4322,11 +4323,11 @@ export default async function StudentDetailPage({
                 : t(lang, "No open renewal task", "当前没有开放续费任务")}
             </div>
           </div>
-          <a href="/admin/renewals" style={{ fontWeight: 800 }}>{t(lang, "Open renewal workbench", "打开续费工作台")}</a>
+          <a href={`/admin/renewals?studentId=${encodeURIComponent(studentId)}`} style={{ fontWeight: 800 }}>{t(lang, "Open renewal workbench", "打开续费工作台")}</a>
         </div>
         {renewalTasks.map((task) => (
           <div key={task.id} style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid #fed7aa", color: "#7c2d12" }}>
-            <strong>{task.package.course.name}</strong> · {task.riskLevel} · {task.status} · {task.ownerName || "未分配"}
+            <strong>{task.package.course.name}</strong> · {task.riskLevel==="RESOLVED"?t(lang,"Hours risk resolved","课时风险已解除"):t(lang,"Hours risk","课时风险")+" · "+task.riskLevel} · {t(lang,task.status.toLowerCase().replaceAll("_"," "),RENEWAL_STATUS_LABELS[task.status]??task.status)} · {task.ownerName || "未分配"}
             {task.nextFollowUpAt ? ` · ${formatBusinessDateTime(task.nextFollowUpAt)}` : ""}
           </div>
         ))}
@@ -4370,6 +4371,7 @@ export default async function StudentDetailPage({
                   ? tl(lang, "Low balance")
                   : tl(lang, "Likely to run out soon")
                 : tl(lang, "Normal");
+            const billingHref = `/admin/packages/${encodeURIComponent(p.id)}/billing`;
             const contractWorkspaceHref = `/admin/packages/${encodeURIComponent(p.id)}/billing#contract-flow`;
             const likelyLegacyNoContract =
               !isPartnerSettlementPackage(p.settlementMode) &&
@@ -4442,6 +4444,7 @@ export default async function StudentDetailPage({
                       {latestContract.signedAt ? ` · ${formatBusinessDateTime(new Date(latestContract.signedAt))}` : ""}
                     </div>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: 12 }}>
+                      <a href={billingHref}>{t(lang,"Package billing","课包账单")}</a>
                       <a href={contractWorkspaceHref}>
                         {t(lang, "Open contract workspace", "打开合同工作区")}
                       </a>
@@ -4461,7 +4464,7 @@ export default async function StudentDetailPage({
                             : latestContract.status === "READY_TO_SIGN"
                               ? t(lang, "Next: send the formal sign link and wait for the parent signature.", "下一步：发送正式签字链接并等待家长签署。")
                               : latestContract.invoiceNo
-                                ? t(lang, `Next: continue in billing with invoice ${latestContract.invoiceNo}.`, `下一步：继续到收费流程处理发票 ${latestContract.invoiceNo}。`)
+                                ? t(lang, `Check invoice ${latestContract.invoiceNo} and collection status in billing.`, `在课包账单中核对发票 ${latestContract.invoiceNo} 及收款进度。`)
                                 : t(lang, "Next: continue in package billing for invoice and follow-up.", "下一步：继续到课包账单里处理发票和后续动作。")}
                     </div>
                   </div>
