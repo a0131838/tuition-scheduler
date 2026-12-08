@@ -14,7 +14,7 @@ export function prepaidBalanceCsv(date: string, rows: PrepaidRow[]) {
     "可比差额 SGD / Comparable difference",
     "状态 / Status",
     "核对原因 / Reason",
-    "依据 / Evidence",
+    "依据 / Evidence", "有效购入小时 / Purchased","净上课扣减小时 / Used","赠送小时 / Gifts","已更正扣减小时 / Corrections","其他调整小时 / Other adjustments",
   ];
   const lines: (string | number)[][] = [headers];
   for (const row of rows)
@@ -32,6 +32,7 @@ export function prepaidBalanceCsv(date: string, rows: PrepaidRow[]) {
       row.prepaidCents === null ? "待核对 / Review" : "已核实 / Verified",
       row.issues.map((k) => reasons[k]).join(" | "),
       row.evidence.join(" | "),
+      ...(["purchased","used","gift","corrected","adjustment"] as const).map(k=>row.breakdown?row.breakdown[k]/60:""),
     ]);
   const cell = (value: string | number) => {
     let str = String(value);

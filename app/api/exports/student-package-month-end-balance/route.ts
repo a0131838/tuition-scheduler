@@ -69,6 +69,7 @@ export async function GET(req: Request) {
     choose(lang, "Paid Amount Basis", "金额基数"),
     choose(lang, "Amount Basis Source", "金额基数来源"),
     choose(lang, "Estimated Remaining Amount", "估算剩余金额"),
+    "Gift hours / 赠送小时","Correction hours / 更正扣减小时","Other adjustments / 其他调整小时",
   ];
 
   const lines = [header.join(",")];
@@ -87,6 +88,7 @@ export async function GET(req: Request) {
         row.paidAmountBasis.toFixed(2),
         formatAmountBasisSource(lang, row.paidAmountBasisSource),
         row.remainingAmount.toFixed(2),
+        ...[row.giftMinutes,row.correctedMinutes,row.adjustmentMinutes].map(v=>(v/60).toFixed(2)),
       ]
         .map(csvEscape)
         .join(","),

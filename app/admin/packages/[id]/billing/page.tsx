@@ -1,3 +1,4 @@
+import {packageEvidence} from "@/lib/tuition-posting";
 import InvoiceArchiveForm from '@/app/admin/_components/InvoiceArchiveForm';
 import {canApplyEntitlementCorrection} from '@/lib/package-entitlement-correction';
 import PackageCorrectionReview from '../../_components/PackageCorrectionReview';
@@ -730,7 +731,8 @@ export default async function PackageBillingPage({
   const contractSignShare = contractSignPath ? `${baseUrl}${contractSignPath}` || contractSignPath : "";
   const contractBusinessInfo = latestContract?.businessInfo ?? null;
   const contractParentInfo = latestContract?.parentInfo ?? null;
-  const likelyLegacyNoContract =
+  const credit = await packageEvidence(prisma,packageId);
+  const likelyLegacyNoContract = !credit.first &&
     usesStudentContractFlow &&
     !latestContract &&
     Boolean(

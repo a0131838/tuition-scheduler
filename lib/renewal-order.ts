@@ -1,3 +1,4 @@
+import {autoInitial,packageEvidence,recordPosting} from "./tuition-posting";
 import crypto from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
@@ -69,6 +70,7 @@ async function invoiceEvidence(db: Db, o: {
     const inv = matched.length === 1 ? matched[0] : null;
     if (!inv || Math.round(inv.totalAmount * 100) !== o.feeCents || Math.round((inv.amount + inv.gstAmount) * 100) !== o.feeCents || !Number.isFinite(Date.parse(inv.createdAt)) || Date.parse(inv.createdAt) < o.createdAt.getTime() - 7 * 86400000)
         throw Error('Choose the current renewal invoice with the exact amount / 请选择本期金额一致的发票');
+    if(autoInitial(inv)||await db.tuitionPosting.findUnique({where:{invoiceId:inv.id}}))throw Error("Initial or posted invoice / 首购或已入账发票不能用于续费确认单");
     const [other, exception, task] = await Promise.all([
         db.studentContract.findFirst({ where: { invoiceId: inv.id, id: { not: o.contractId }, status: { not: 'VOID' } } }),
         db.renewalSignatureException.findFirst({ where: { invoiceId: inv.id, status: { not: 'REJECTED' } } }),
@@ -209,6 +211,8 @@ export async function updateRenewalOrder(id: string, action: string, data: Recor
             }
             const allocatedAmount = Math.round((o.feeCents / 100) * allocated / o.topUpMinutes);
             const add = o.topUpMinutes - allocated;
+            const review=await packageEvidence(db,c.packageId);
+            if(review.initialInvoicePending||review.manual.length)throw Error("Existing purchase must be reconciled / 请先核对首购或手工入账");
             const marker = `student-contract-renewal-topup:${c.id}`;
             if (await db.packageTxn.findFirst({ where: { packageId: c.packageId, note: { contains: marker }, kind: 'PURCHASE' } }))
                 throw Error('Hours already posted / 课时已入账');
@@ -226,6 +230,7 @@ export async function updateRenewalOrder(id: string, action: string, data: Recor
             await db.studentContract.update({ where: { id: c.id }, data: { status: 'RENEWAL_CONFIRMED', invoiceId: ev.inv.id, invoiceNo: ev.inv.invoiceNo, invoiceCreatedAt: new Date(ev.inv.createdAt) } });
             await db.renewalOrder.update({ where: { id }, data: { activatedAt: new Date(), activatedBy: email(actor), verifiedReceiptIds: ev.approved.map(r => r.id), verifiedAmountCents: ev.total } });
             const tasks = await db.renewalTask.findMany({ where: { packageId: pkg.id, completedAt: null, contractId: c.id } });
+            await recordPosting(db,c,ev.inv.id,{basis:"ORDER",ids:[],add,iid:ev.inv.id},o.topUpMinutes);
             const posted = await db.packageTxn.findFirstOrThrow({ where: { packageId: pkg.id, kind: 'PURCHASE', note: { contains: marker } } });
             for (const task of tasks) {
                 await db.renewalTask.update({ where: { id: task.id }, data: { status: 'PACKAGE_ACTIVE', invoiceId: ev.inv.id, paymentConfirmedAt: new Date(), activatedPackageId: pkg.id, completedAt: new Date(), completedByName: actor.name || actor.email, snoozedUntil: new Date(Date.now() + 30 * 86400000) } });

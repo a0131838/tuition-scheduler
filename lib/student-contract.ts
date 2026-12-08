@@ -1,3 +1,4 @@
+import {packageEvidence, signingPlan, recordPosting} from "./tuition-posting";
 import {hasContractExecutionHistory} from './student-contract-history';
 import crypto from "crypto";
 import {
@@ -805,7 +806,9 @@ export async function createStudentContractDraft(input: {
   }
 
   const flowType = input.flowType ?? StudentContractFlowType.NEW_PURCHASE;
-  if (flowType === StudentContractFlowType.NEW_PURCHASE && packageHasStartedUsage(pkg)) {
+  const firstCredit = contractMode==="TUITION_AGREEMENT" && (await packageEvidence(prisma,pkg.id)).first;
+  if(firstCredit && flowType==="RENEWAL")throw Error("Initial sale already credited. Use first purchase / 请使用首购补签，不能重复续费");
+  if (flowType === StudentContractFlowType.NEW_PURCHASE && packageHasStartedUsage(pkg) && !firstCredit) {
     throw new Error("This package already has billing or lesson usage. Use the renewal contract flow instead of first purchase.");
   }
   let replacementSource: StudentContractRow | null = null;
@@ -1462,6 +1465,7 @@ export async function prepareStudentContractForSigning(input: {
   });
 
   return runContractTransition(async tx=>{
+    const plan=await signingPlan(tx,current,Number(snapshot.package.totalMinutes),Number(snapshot.package.feeAmount));
     const next = await tx.studentContract.update({
       where: { id: current.id, updatedAt:current.updatedAt },
       data: {
@@ -1480,6 +1484,7 @@ export async function prepareStudentContractForSigning(input: {
       actorType: input.actorUserId ? "ADMIN" : "SYSTEM",
       actorUserId: input.actorUserId ?? null,
       actorLabel: input.actorLabel ?? "Prepared sign link",
+      payloadJson: plan ? {postingPlan:plan} : undefined,
     }, tx);
     return summarize(next);
   });
@@ -1831,18 +1836,27 @@ export async function finalizeStudentContractSignature(tx: Prisma.TransactionCli
   const signerName=coerceString(input.signerName),signedAt=prepared.signedAt;
   if(!snapshot || !signerName || !prepared.signatureImagePath || !prepared.signedPdfPath)throw new Error("Signature evidence is incomplete / 签署凭据不完整");
   await tx.$queryRaw`SELECT id FROM "CoursePackage" WHERE id=${current.packageId} FOR UPDATE`;
+  const minutes=Number(snapshot.package.totalMinutes);
+  const plan=await signingPlan(tx,current,minutes,Number(snapshot.package.feeAmount));
+  if(plan && plan.basis!=="ACTIVATED"){
+    const event=await tx.studentContractEvent.findFirst({where:{contractId:current.id,eventType:"SIGN_READY"},orderBy:{createdAt:"desc"}});
+    const expected=(event?.payloadJson as {postingPlan?:typeof plan}|null)?.postingPlan;
+    if(expected&&(expected.add!==plan.add||expected.iid!==plan.iid||expected.basis!==plan.basis||expected.ids.join()!==plan.ids.join()))throw Error("Posting changed. Regenerate signing link / 入账依据已变化，请重新生成签署链接");
+  }
   const invoice = await ensureInvoiceForSignedContract(current, snapshot, tx);
+  if(plan?.iid&&invoice.invoiceId!==plan.iid)throw Error("Invoice changed / 发票已变化");
   await ensurePackageGateAfterSignedContract({
     row: current,
     invoiceId: invoice.invoiceId,
     invoiceNo: invoice.invoiceNo,
   }, tx);
-  const renewalTopUp = await applyContractRenewalTopUp({
+  const renewalTopUp = plan && !plan.add ? {applied:false,topUpMinutes:0} : await applyContractRenewalTopUp({
     row: current,
     snapshot,
     effectiveAt: signedAt,
     basis: "SIGNATURE",
   }, tx);
+  await recordPosting(tx,current,invoice.invoiceId,plan,minutes);
   const next = await tx.studentContract.update({
     where: { id: current.id },
     data: {

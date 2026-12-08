@@ -12,6 +12,7 @@ export type StudentContractInvoiceChoice = {
   packageId: string;
   mode: StudentContractInvoiceChoiceMode;
   invoiceId: string | null;
+  postedTxnId?: string | null;
   confirmationNote: string | null;
   selectedBy: string;
   selectedAt: string;
@@ -37,6 +38,7 @@ function sanitizeChoice(input: unknown): StudentContractInvoiceChoice | null {
     packageId,
     mode,
     invoiceId: mode === "LINK_EXISTING" ? String(row.invoiceId ?? "").trim() || null : null,
+    postedTxnId: String(row.postedTxnId ?? "").trim() || null,
     confirmationNote: String(row.confirmationNote ?? "").trim() || null,
     selectedBy,
     selectedAt,
@@ -140,6 +142,7 @@ export async function saveStudentContractInvoiceChoiceInTransaction(db: Prisma.T
   packageId: string;
   mode: StudentContractInvoiceChoiceMode;
   invoiceId?: string | null;
+  postedTxnId?: string | null;
   confirmationNote?: string | null;
   selectedBy: string;
   actorRole?: string;
@@ -191,6 +194,7 @@ export async function saveStudentContractInvoiceChoiceInTransaction(db: Prisma.T
     packageId,
     mode,
     invoiceId: mode === "LINK_EXISTING" ? invoiceId : null,
+    postedTxnId: input.postedTxnId?.trim() || null,
     confirmationNote: confirmationNote || null,
     selectedBy,
     selectedAt: new Date().toISOString(),

@@ -14,9 +14,9 @@ async function main(){
  const make=async(renewal=true)=>{
   const student=await prisma.student.create({data:{name:`Signature UAT ${randomUUID()}`}});
   const pkg=await prisma.coursePackage.create({data:{studentId:student.id,courseId:course.id,type:'HOURS',totalMinutes:600,remainingMinutes:300,validFrom:new Date('2026-01-01')}});
-  await prisma.packageTxn.createMany({data:[{packageId:pkg.id,kind:'PURCHASE',deltaMinutes:600},{packageId:pkg.id,kind:'DEDUCT',deltaMinutes:-300}]});
+  await prisma.packageTxn.createMany({data:[{packageId:pkg.id,kind:'PURCHASE',deltaMinutes:600,note:'Initial purchase'},{packageId:pkg.id,kind:'DEDUCT',deltaMinutes:-300}]});
   const parentInfo={parentFullNameEn:'Isolated Parent',phone:'00000000',email:'fixture@example.invalid',relationshipToStudent:'Parent',isLegalGuardian:true};
-  const businessInfo={courseName:course.name,packageType:'HOURS',totalMinutes:120,feeAmount:200,billTo:student.name,agreementDateIso:'2026-09-29'};
+  const businessInfo={courseName:course.name,packageType:'HOURS',totalMinutes:renewal?120:600,feeAmount:200,billTo:student.name,agreementDateIso:'2026-09-29'};
   const {snapshot}=buildStudentContractSnapshot({studentId:student.id,studentName:student.name,packageId:pkg.id,businessInfo,parentInfo,agreementDate:businessInfo.agreementDateIso,contractMode:'TUITION_AGREEMENT'});
   const contract=await prisma.studentContract.create({data:{studentId:student.id,packageId:pkg.id,templateId:template.id,intakeToken:randomUUID(),signToken:randomUUID(),signExpiresAt:new Date(Date.now()+86400000),status:'READY_TO_SIGN',flowType:renewal?'RENEWAL':'NEW_PURCHASE',contractSnapshotJson:snapshot as unknown as Prisma.InputJsonValue,businessInfoJson:businessInfo,parentInfoJson:parentInfo}});
   if(renewal)await saveStudentContractInvoiceChoice({contractId:contract.id,packageId:pkg.id,mode:'CREATE_NEW',selectedBy:'uat@example.invalid'});

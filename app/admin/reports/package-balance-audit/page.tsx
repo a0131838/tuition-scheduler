@@ -1,3 +1,4 @@
+import {tuitionAudit} from "@/lib/tuition-audit";
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
 import { formatBusinessDateTime } from "@/lib/date-only";
@@ -40,11 +41,16 @@ export default async function PackageBalanceAuditPage({
   const sp = await searchParams;
   const rawDays = Number(sp?.days ?? 120);
   const days = Number.isFinite(rawDays) ? Math.max(1, Math.min(Math.floor(rawDays), 365)) : 120;
-  const audit = await getPackageBalanceAudit(days);
+  const [audit,review]=await Promise.all([getPackageBalanceAudit(days),tuitionAudit()]);
   const highRiskCount = audit.rollbackReviewRows.filter((row) => row.riskLevel === "HIGH").length;
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
+      <details style={{background:"white",border:"1px solid #cbd5e1",padding:14,borderRadius:10}}>
+       <summary style={{cursor:"pointer",fontWeight:700}}>购入与签约核对 / Purchase and contract review · {review.length}</summary>
+       <p>全部历史直客分钟包，提示仅供核对，不自动扣课。 / All direct hour packages. Review only, no automatic deductions.</p>
+       <div style={{maxHeight:440,overflow:"auto"}}>{review.map(r=><div key={r.id} style={{padding:10,borderTop:"1px solid #ddd"}}><Link href={"/admin/packages/"+r.id+"/billing?view=correction"}>{r.name} · {r.course} · {r.total} min</Link> · {r.flags.join(" · ")}</div>)}</div>
+      </details>
       <section style={workbenchHeroStyle("amber")}>
         <div style={{ display: "grid", gap: 6 }}>
           <div style={{ fontSize: 12, fontWeight: 800, color: "#be123c" }}>

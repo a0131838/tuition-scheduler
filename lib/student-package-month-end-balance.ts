@@ -1,3 +1,5 @@
+import {correctionIndex,effectivePurchases} from "./tuition-report";
+import {renewalEntitlementUnit} from "./renewal-entitlement-policy";
 import { prisma } from "@/lib/prisma";
 import { listAllParentBilling } from "@/lib/student-parent-billing";
 import { parseBusinessDateEnd, pad2 } from "@/lib/date-only";
@@ -15,7 +17,7 @@ export type StudentPackageMonthEndBalanceRow = {
   courseName: string;
   packageStatus: string;
   totalPurchasedMinutes: number;
-  usedMinutes: number;
+  usedMinutes: number; giftMinutes:number; correctedMinutes:number; adjustmentMinutes:number;
   remainingMinutes: number;
   paidAmountBasis: number;
   paidAmountBasisSource: "PURCHASE_TXNS" | "RECEIPTS" | "PACKAGE_PAID_AMOUNT" | "NONE";
@@ -64,7 +66,7 @@ export async function listStudentPackageMonthEndBalances(month: string) {
     throw new Error("Invalid month end.");
   }
 
-  const [packages, parentBilling] = await Promise.all([
+  const [packages, parentBilling, proofs] = await Promise.all([
     prisma.coursePackage.findMany({
       where: {
         type: "HOURS",
@@ -80,7 +82,7 @@ export async function listStudentPackageMonthEndBalances(month: string) {
       },
       orderBy: [{ student: { name: "asc" } }, { createdAt: "asc" }],
     }),
-    listAllParentBilling(),
+    listAllParentBilling(), correctionIndex(prisma,cutoff),
   ]);
 
   const receiptBasisByPackage = new Map<string, number>();
@@ -91,8 +93,10 @@ export async function listStudentPackageMonthEndBalances(month: string) {
   }
 
   return packages.map<StudentPackageMonthEndBalanceRow>((pkg) => {
+    const effective=effectivePurchases(pkg.txns,proofs.get(pkg.id),renewalEntitlementUnit(pkg));
     return {
-      ...legacyPackageEstimate(pkg.txns, receiptBasisByPackage.get(pkg.id), pkg.paidAmount),
+      correctedMinutes:effective.corrected,
+      ...legacyPackageEstimate(effective.rows, receiptBasisByPackage.get(pkg.id), pkg.paidAmount),
       month,
       monthEnd,
       packageId: pkg.id,
@@ -109,7 +113,7 @@ export function legacyPackageEstimate(
   paidAmount: number | null,
 ) {
   let totalPurchasedMinutes = 0;
-  let usedMinutes = 0;
+  let usedMinutes = 0, giftMinutes=0, adjustmentMinutes=0;
   let remainingMinutes = 0;
   let purchaseTxnAmountBasis = 0;
   let purchaseTxnAmountComplete = true;
@@ -117,8 +121,10 @@ export function legacyPackageEstimate(
 
   for (const txn of txns) {
     const delta = Number(txn.deltaMinutes ?? 0);
-    if (delta > 0) totalPurchasedMinutes += delta;
-    if (delta < 0) usedMinutes += Math.abs(delta);
+    if(txn.kind==="PURCHASE")totalPurchasedMinutes+=delta;
+    else if(txn.kind==="GIFT")giftMinutes+=delta;
+    else if(txn.kind==="DEDUCT"||txn.kind==="ROLLBACK")usedMinutes-=delta;
+    else adjustmentMinutes+=delta;
     remainingMinutes += delta;
     if (txn.kind === "PURCHASE" && delta > 0) {
       purchaseTxnCount += 1;
@@ -148,11 +154,11 @@ export function legacyPackageEstimate(
 
   const remainingAmount =
     totalPurchasedMinutes > 0
-      ? roundMoney((paidAmountBasis * Math.max(0, remainingMinutes)) / totalPurchasedMinutes)
+      ? roundMoney((paidAmountBasis * Math.min(totalPurchasedMinutes, Math.max(0, remainingMinutes - giftMinutes - adjustmentMinutes))) / totalPurchasedMinutes)
       : 0;
 
   return {
-    totalPurchasedMinutes,
+    totalPurchasedMinutes, giftMinutes, adjustmentMinutes,
     usedMinutes,
     remainingMinutes: Math.max(0, remainingMinutes),
     paidAmountBasis,

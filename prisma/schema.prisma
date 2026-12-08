@@ -4163,3 +4163,17 @@ model TutorContract {
   @@index([teacherId, createdAt])
   @@index([status, updatedAt])
 }
+
+// One allocation per invoice, with all purchase batches for that sale.
+model TuitionPosting {
+  invoiceId String @id
+  contractId String @unique
+  packageId String
+  studentId String
+  purchaseIds String[]
+  minutes Int
+  basis String
+  createdAt DateTime @default(now())
+
+  @@index([packageId])
+}

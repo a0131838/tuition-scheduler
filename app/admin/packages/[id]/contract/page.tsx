@@ -1,3 +1,5 @@
+import PostingPreview from "./PostingPreview";
+import {packageEvidence,autoInitial,signingPlan} from "@/lib/tuition-posting";
 import InvoiceArchiveForm from '@/app/admin/_components/InvoiceArchiveForm';
 import ContractVoidForm from '@/app/admin/_components/ContractVoidForm';
 import {hasContractExecutionHistory} from '@/lib/student-contract-history';
@@ -404,6 +406,7 @@ async function prepareContractSignAction(formData: FormData) {
         packageId,
         mode: String(formData.get("invoiceChoiceMode") ?? "") === "LINK_EXISTING" ? "LINK_EXISTING" : "CREATE_NEW",
         invoiceId: String(formData.get("invoiceChoiceInvoiceId") ?? "").trim() || null,
+        postedTxnId: String(formData.get("postedTxnId")??"").trim()||null,
         confirmationNote: String(formData.get("invoiceChoiceNote") ?? "").trim() || null,
         selectedBy: admin.email,
       });
@@ -585,7 +588,17 @@ export default async function PackageContractPage({
           issueDate: contractBusinessInfo?.agreementDateIso ?? null,
         })
       : [];
-  const likelyLegacyNoContract =
+  const credit = await packageEvidence(prisma,packageId);
+  let creditWarning="",savedImpact="";
+  if(credit.ordinary&&latestContract?.status==="READY_TO_SIGN"&&latestContract.contractMode==="TUITION_AGREEMENT"){
+    const row=await prisma.studentContract.findUniqueOrThrow({where:{id:latestContract.id}});
+    const terms=(row.contractSnapshotJson as {package?:{totalMinutes?:number;feeAmount?:number}}|null)?.package;
+    try{
+      const impact=await signingPlan(prisma,row,Number(terms?.totalMinutes),Number(terms?.feeAmount));
+      if(impact)savedImpact=`签署新增 / Add ${impact.add} min · 余额 / Balance ${pkg.remainingMinutes} → ${(pkg.remainingMinutes??0)+impact.add} min`;
+    }catch(err){creditWarning=err instanceof Error?err.message:"Review required / 请核对";}
+  }
+  const likelyLegacyNoContract = !credit.first &&
     usesStudentContractFlow &&
     !latestContract &&
     Boolean(
@@ -792,7 +805,8 @@ export default async function PackageContractPage({
                           : t(lang, "Generate the formal sign link after the school checks lesson hours and fee details.", "教务确认课时和费用后，再生成正式签字链接。")}
                     </div>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                      {contractSignPath ? (
+                      {creditWarning?<strong role="alert" style={{color:"#9a3412"}}>{creditWarning}</strong>:savedImpact?<strong style={{color:"#065f46"}}>{savedImpact}</strong>:null}
+                      {contractSignPath && !creditWarning ? (
                         <>
                           <a href={contractSignPath} target="_blank" rel="noreferrer">
                             {t(lang, "Open sign link", "打开签字链接")}
@@ -836,6 +850,7 @@ export default async function PackageContractPage({
                       <input type="hidden" name="source" value={sourceWorkflow} />
                       <input type="hidden" name="receiptsBack" value={receiptsBack} />
                       <input type="hidden" name="workspace" value={contractWorkspace} />
+                      {credit.ordinary&&latestContract.contractMode==="TUITION_AGREEMENT"&&<PostingPreview renewal={latestContract.flowType==="RENEWAL"} total={pkg.totalMinutes??0} balance={pkg.remainingMinutes??0} invoices={credit.invoices.map(i=>({id:i.id,number:i.invoiceNo,initial:autoInitial(i),amount:i.totalAmount,used:credit.prior.some(c=>c.invoiceId===i.id)||credit.posts.some(c=>c.invoiceId===i.id)}))} manual={credit.manual.map(t=>({id:t.id,date:formatBusinessDateOnly(t.createdAt),minutes:t.deltaMinutes}))} selected={latestContractInvoiceChoice?.postedTxnId}/>}
                       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
                         <label style={{ display: "grid", gap: 6 }}>
                           <span style={{ fontSize: 13, fontWeight: 700 }}>{t(lang, "Total minutes / 总课时分钟", "Total minutes / 总课时分钟")}</span>
@@ -1241,7 +1256,7 @@ export default async function PackageContractPage({
                     <form action={createContractDraftAction}>
                       <input type="hidden" name="packageId" value={packageId} />
                       <input type="hidden" name="studentId" value={pkg.studentId} />
-                      <input type="hidden" name="flowType" value={hasRenewalContractParentInfo || likelyLegacyNoContract ? "RENEWAL" : "NEW_PURCHASE"} />
+                      <input type="hidden" name="flowType" value={!credit.first && (hasRenewalContractParentInfo || likelyLegacyNoContract) ? "RENEWAL" : "NEW_PURCHASE"} />
                       <input type="hidden" name="contractMode" value={StudentContractMode.FULL_CARE_AGREEMENT} />
                       <input type="hidden" name="workspace" value="full-care" />
                       <input type="hidden" name="source" value={sourceWorkflow} />
@@ -1273,6 +1288,7 @@ export default async function PackageContractPage({
                       </button>
                     </form>
                   ) : null}
+                  {!fullCareWorkspace && credit.first && <p style={{color:"#066350"}}>首购已入账，补签新增 0 分钟 / First purchase credited. Signing adds 0 min.</p>}
                   {!fullCareWorkspace && !likelyLegacyNoContract ? (
                     <form action={createContractDraftAction}>
                       <input type="hidden" name="packageId" value={packageId} />
@@ -1299,7 +1315,7 @@ export default async function PackageContractPage({
                       </button>
                     </form>
                   ) : null}
-                  {!fullCareWorkspace && (hasRenewalContractParentInfo || likelyLegacyNoContract) ? (
+                  {!fullCareWorkspace && !credit.first && (hasRenewalContractParentInfo || likelyLegacyNoContract) ? (
                     <form action={createContractDraftAction}>
                       <input type="hidden" name="packageId" value={packageId} />
                       <input type="hidden" name="studentId" value={pkg.studentId} />
@@ -1313,7 +1329,7 @@ export default async function PackageContractPage({
                           : t(lang, "Start renewal intake", "发起续费资料链接")}
                       </button>
                     </form>
-                  ) : !fullCareWorkspace ? (
+                  ) : !fullCareWorkspace && !credit.first ? (
                     <div style={{ fontSize: 13, color: "#475569" }}>
                       {t(lang, "No reusable parent profile yet, so renewal contract is hidden until the first purchase intake has been completed once.", "当前还没有可复用的家长资料，所以在首购资料流程至少完成一次前，不展示续费合同入口。")}
                     </div>

@@ -117,6 +117,7 @@ export default async function Page({
                       {r.course} · {r.id.slice(0, 8)}
                     </h3>
                     <p>
+                      {r.breakdown&&<span style={{display:"block"}}>{tr("Purchased / used / gifted / corrected / other (min)","有效购入 / 净扣课 / 赠送 / 更正扣减 / 其他（分钟）")} · {[r.breakdown.purchased,r.breakdown.used,r.breakdown.gift,r.breakdown.corrected,r.breakdown.adjustment].join(" / ")}</span>}
                       {tr("Hours", "课时")} {r.minutes === null ? "—" : hours(r.minutes)} ·{" "}
                       {tr("Legacy estimate", "旧估值")} {money(r.legacyCents)} ·{" "}
                       {tr("Verified prepaid", "已核实预收")}{" "}

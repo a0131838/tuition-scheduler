@@ -1,5 +1,12 @@
 # CHANGELOG LIVE
 
+## 2026-12-08-r537
+
+- Release ID: `2026-12-08-r537`
+- Recognize pre-invoiced initial tuition purchases, preview the signing impact and link invoice, contract and posted purchase batches. Protect renewals, manual credits and early activation from repeat posting.
+- Use audited corrections in month-end and prepaid reports. Add document checks to Package Balance Audit.
+- Verification: backend and targeted tests, isolated PostgreSQL signature, correction, renewal, finance activation and report scenarios. See `docs/tasks/TASK-20261208-tuition-posting.md`. Previous release: `b3411140`.
+
 ## 2026-12-08-r536
 
 - Release ID: `2026-12-08-r536`

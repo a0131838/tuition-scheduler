@@ -73,7 +73,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (!pkg) return bad("Package not found", 404);
   if (pkg.type !== "HOURS") return bad("Only HOURS package can top-up", 409);
 
-  await prisma.$transaction(async (tx) => {
+  const outcome=await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "CoursePackage" WHERE id=${id} FOR UPDATE`;
+
     const pkgNow = await tx.coursePackage.findUnique({
       where: { id },
       select: {
@@ -90,6 +92,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       throw new Error("Package not found");
     }
 
+    if(!pkgNow.settlementMode) {
+      const signing=await tx.studentContract.findFirst({where:{packageId:id,contractMode:"TUITION_AGREEMENT",status:"READY_TO_SIGN",voidedAt:null}});
+      const recent=await tx.tuitionPosting.findFirst({where:{packageId:id,minutes:effectiveAddMinutes,createdAt:{gte:new Date(Date.now()-600000)}}});
+      if(signing||recent)return bad("Check pending signature or recent posting before manual top-up / 存在待签合同或刚入账的相同课时，请先核对",409);
+    }
     const curRemain = pkgNow.remainingMinutes ?? 0;
     const curTotal = pkgNow.totalMinutes ?? pkgNow.remainingMinutes ?? 0;
     const partner = pkgNow.student?.sourceChannelId
@@ -188,5 +195,5 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     }
   });
 
-  return Response.json({ ok: true });
+  return outcome??Response.json({ ok: true });
 }

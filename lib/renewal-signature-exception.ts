@@ -1,3 +1,4 @@
+import {signingPlan,recordPosting} from "./tuition-posting";
 import crypto from "node:crypto";
 import {
   PackageInvoiceApprovalStatus,
@@ -201,8 +202,11 @@ export async function activateRenewalSignatureException(input: { contractId: str
     if (normalize(input.actor.email) === exception.managerApprovedBy) throw new Error("Manager and Finance must be different accounts / 管理审批与财务激活不能由同一账号完成");
     const evidence = await currentInvoiceEvidence(tx, { contractId: row.id, packageId: row.packageId, studentId: row.studentId, contractCreatedAt: row.createdAt, invoiceId: exception.invoiceId, feeCents, requireCash: true });
     const now = new Date();
+    const plan=await signingPlan(tx,row,topUpMinutes,feeCents/100,evidence.invoice.id);
+    if(plan&&!plan.add)throw Error("Already credited / 已入账，无需提前激活");
     const topUp = await applyContractRenewalTopUp({ row, snapshot, effectiveAt: now, basis: "FINANCE_EXCEPTION" }, tx);
     if (!topUp.applied || topUp.topUpMinutes !== topUpMinutes) throw new Error("Renewal hours already applied; review the ledger / 续费课时已入账，请核对流水");
+    await recordPosting(tx,row,evidence.invoice.id,plan,topUpMinutes);
     const approval = await tx.packageInvoiceApproval.findFirst({ where: { packageId: row.packageId, invoiceId: evidence.invoice.id }, orderBy: { submittedAt: "desc" } });
     if (approval?.status === PackageInvoiceApprovalStatus.REJECTED) throw new Error("Current invoice was rejected by management / 本次发票已被管理者拒绝");
     if (approval) {

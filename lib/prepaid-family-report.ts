@@ -1,3 +1,4 @@
+import {correctionIndex,effectivePurchases} from "./tuition-report";
 import { BUSINESS_UPLOAD_PREFIX, storedBusinessFileExists } from "./business-file-storage";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
@@ -22,13 +23,14 @@ import { settlementStatements } from "./prepaid-settlement-statements";
 const cents = (amount: number) => Math.round(amount * 100);
 const nonTuition =
   /transport|taxi|iTEP|test fee|exam fee|reimbursement|application fee|报名费|考试费|交通费/i;
-const tuition = /tuition|course fees?|lesson fees?|student contract invoice|学费|课程费/i;
+const tuition = /tuition|^Course package invoice for |course fees?|lesson fees?|student contract invoice|学费|课程费/i;
 export type PrepaidRow = {
   id: string;
   family: string;
   familyId: string;
   course: string;
   minutes: number | null;
+  breakdown?:{purchased:number;used:number;gift:number;corrected:number;adjustment:number};
   legacyMinutes: number;
   legacyCents: number;
   prepaidCents: number | null;
@@ -180,15 +182,20 @@ export async function prepaidFamilyReport(date: string) {
         group.push(name);
         familyNames.set(k, group);
       }
+      const proofs=await correctionIndex(db,cutoff);
+      const allocations=await db.tuitionPosting.findMany({where:{createdAt:{lte:cutoff}}});
+      const byPurchase=new Map(allocations.flatMap(l=>l.purchaseIds.map(id=>[id,l] as const)));
       const rows: PrepaidRow[] = [];
       for (const p of packages) {
         const rr = receipts.filter((r) => r.packageId === p.id);
+        const effective=effectivePurchases(p.txns,proofs.get(p.id));
         const legacy = legacyPackageEstimate(
-          p.txns,
+          effective.rows,
           rr.reduce((s, r) => s + r.amountReceived, 0),
           p.paidAmount,
         );
-        const { minutes, lots, issues } = remainingLots(p.txns);
+        const { minutes, lots, issues } = remainingLots(effective.rows);
+        if(effective.invalid)issues.add("adjustment");
         const familyId = root(p.student.id);
         const row: PrepaidRow = {
           id: p.id,
@@ -196,6 +203,7 @@ export async function prepaidFamilyReport(date: string) {
           family: familyNames.get(familyId)!.slice().sort().join(" / "),
           course: p.course.name,
           minutes,
+          breakdown:{purchased:legacy.totalPurchasedMinutes,used:legacy.usedMinutes,gift:legacy.giftMinutes,corrected:effective.corrected,adjustment:legacy.adjustmentMinutes},
           legacyMinutes: legacy.remainingMinutes,
           legacyCents: cents(legacy.remainingAmount),
           prepaidCents: null,
@@ -219,7 +227,16 @@ export async function prepaidFamilyReport(date: string) {
         const contracts = p.contracts.filter(
           (c) => c.signedAt && c.signedAt <= cutoff && (!c.voidedAt || c.voidedAt > cutoff),
         );
-        const matches = lots.map((l) => matchInvoice(l.txn, invoices, contracts));
+        const matches = lots.map(({txn}) => {
+          const link=byPurchase.get(txn.id);
+          if(link&&link.packageId===p.id&&link.studentId===p.student.id&&link.minutes===txn.deltaMinutes&&link.purchaseIds.length===1)
+            return invoices.find(i=>i.id===link.invoiceId&&i.studentId===p.student.id&&contracts.some(c=>c.id===link.contractId&&c.invoiceId===i.id));
+          if(txn.note?.startsWith("Initial purchase")&&lots.length===1&&contracts.length===1&&invoices.length===1){
+            const c=contracts[0],i=invoices[0],terms=c.businessInfoJson as {totalMinutes?:number;feeAmount?:number}|null;
+            if(i.note?.startsWith("Auto-created with package creation.")&&i.studentId===p.student.id&&c.invoiceId===i.id&&terms?.totalMinutes===txn.deltaMinutes&&terms.feeAmount===i.totalAmount)return i;
+          }
+          return matchInvoice(txn,invoices,contracts);
+        });
         const used = new Set<string>();
         let value = 0;
         for (const [index, lot] of lots.entries()) {
