@@ -3409,6 +3409,8 @@ model Attendance {
   packageId      String?
   note           String?
   excusedCharge  Boolean @default(false)
+  cancellationStudentMinutes Int?
+  cancellationTutorMinutes Int?
   cancellationRequestedBy String?
   cancellationReason      String?
   waiveDeduction Boolean @default(false)

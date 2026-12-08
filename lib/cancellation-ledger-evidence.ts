@@ -2,7 +2,7 @@ import { parsePackageLedgerReferences } from "./package-ledger-detail";
 import { packageModeFromNote } from "./package-mode";
 
 type Package = { id: string; type: string; note: string | null };
-type Attendance = { id: string; studentId: string; packageId: string | null; deductedMinutes: number; deductedCount: number; excusedCharge: boolean; package?: Package | null };
+type Attendance = { cancellationStudentMinutes?:number|null; id: string; studentId: string; packageId: string | null; deductedMinutes: number; deductedCount: number; excusedCharge: boolean; package?: Package | null };
 type Txn = { id: string; packageId: string; kind: string; deltaMinutes: number; note: string | null };
 export type CancellationLedgerEvidence = {
   status: "VERIFIED" | "MISMATCH" | "AMBIGUOUS";
@@ -48,7 +48,10 @@ export function cancellationLedgerEvidence(input: {
   }
   const monthly = target.package?.type === "MONTHLY";
   const count = !monthly && packageModeFromNote(target.package?.note) === "GROUP_COUNT";
-  const expectedMinutes = target.excusedCharge && !monthly && !count ? input.durationMinutes : 0;
+  const custom=target.cancellationStudentMinutes;
+  if(custom!=null && (!Number.isSafeInteger(custom) || custom<0 || custom>input.durationMinutes || count || monthly || (custom>0)!==target.excusedCharge))
+    return result("MISMATCH","Invalid custom minutes / 自定义扣课分钟异常");
+  const expectedMinutes = target.excusedCharge && !monthly && !count ? custom??input.durationMinutes : 0;
   const expectedCount = target.excusedCharge && count ? 1 : 0;
   const expectedUnits = expectedMinutes + expectedCount;
   if (target.excusedCharge && (!target.packageId || !target.package)) {

@@ -1,5 +1,12 @@
 # RELEASE BOARD
 
+## 2026-12-08-r536
+
+- Release ID: `2026-12-08-r536`
+- Allow admins to set student deduction and tutor pay minutes separately on assigned one-to-one cancellations. Reconcile the package difference and use the saved minutes in payroll and cutoff reports.
+- Verification: production build, 185 backend and 65 targeted tests, isolated PostgreSQL integration, Chrome Admin and Finance checks.
+- Additive migration only. No historical rewrites. See `docs/tasks/TASK-20261208-cancellation-minutes.md`. Previous production commit: `67bce8ac`.
+
 ## 2026-12-07-r535
 
 - Release ID: `2026-12-07-r535`

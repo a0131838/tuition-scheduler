@@ -110,6 +110,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
   try {
     await prisma.$transaction(async (tx) => {
+      if(await tx.attendance.findFirst({where:{sessionId,cancellationTutorMinutes:{not:null}}})) throw new TicketSchedulingActionContextError("Cancelled lesson has a payroll adjustment / 特殊取消课次不可更换老师");
       const fromTeacherId = currentTeacherId;
       const toTeacherId = newTeacherId;
       if (fromTeacherId !== toTeacherId) {

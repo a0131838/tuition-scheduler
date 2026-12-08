@@ -1,3 +1,4 @@
+import { assertOpenCancellationPayroll,canSetCancellationMinutes } from "@/lib/cancellation-minutes";
 import { prisma } from "@/lib/prisma";
 import { isStrictSuperAdmin, requireAdmin } from "@/lib/auth";
 import { Prisma } from "@prisma/client";
@@ -28,6 +29,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     await prisma.$transaction(async (tx) => {
       const existing = await tx.attendance.findUnique({ where: { sessionId_studentId: { sessionId, studentId } } });
       if (!existing || existing.status !== "EXCUSED") throw new Error("Lesson is no longer cancelled / 课程已不处于取消状态，请刷新");
+      if(existing.cancellationTutorMinutes!=null){
+        if(!canSetCancellationMinutes(user))throw new Error("Admin only / 限管理员恢复特殊取消");
+        const lesson=await tx.session.findUniqueOrThrow({where:{id:sessionId},include:{class:true}});
+        await assertOpenCancellationPayroll(tx,lesson.teacherId??lesson.class.teacherId,lesson.startAt);
+      }
       await assertSessionCanRestore(tx, sessionId, studentId, isStrictSuperAdmin(user));
       if (existing.deductedCount > 0) throw new Error("Count-based cancellation requires package review / 次数课包取消请先核对课包记录");
       refundMinutes = existing.deductedMinutes;
@@ -52,6 +58,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         where: { sessionId_studentId: { sessionId, studentId } },
         data: {
           status: "UNMARKED",
+          ...(existing.cancellationTutorMinutes != null ? {
+            cancellationStudentMinutes: null, cancellationTutorMinutes: null,
+            waiveDeduction: false, waiveReason: null, packageId: null,
+          } : {}),
           excusedCharge: false,
           cancellationRequestedBy: null,
           cancellationReason: null,
@@ -62,7 +72,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       await tx.auditLog.create({ data: {
         actorEmail: user.email, actorName: user.name, actorRole: user.role,
         module: "SCHEDULE", action: "SESSION_RESTORED", entityType: "Session", entityId: sessionId,
-        meta: { studentId, previousStatus: existing.status, previousNote: existing.note, previousRequester: existing.cancellationRequestedBy, previousCancellationReason: existing.cancellationReason, refundedMinutes: refundMinutes },
+        meta: { studentId, previousStatus: existing.status, previousTutorMinutes:existing.cancellationTutorMinutes, previousNote: existing.note, previousRequester: existing.cancellationRequestedBy, previousCancellationReason: existing.cancellationReason, refundedMinutes: refundMinutes },
       } });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   } catch (e: any) {

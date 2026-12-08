@@ -269,6 +269,7 @@ export default async function CancelledSessionsReportPage({
               <th align="left">{t(lang, "Charge Flag", "扣费标记")}</th>
               <th align="left">{t(lang, "Deduct Count", "扣次数")}</th>
               <th align="left">{t(lang, "Deduct Minutes", "扣分钟")}</th>
+              <th align="left">{t(lang,"Tutor minutes (1:1)","一对一计薪分钟")}</th>
               <th align="left">{t(lang, "Package", "课包")}</th>
               <th align="left">{t(lang, "Requested by", "取消发起方")}</th>
               <th align="left">{t(lang, "Reason", "原因")}</th>
@@ -305,6 +306,7 @@ export default async function CancelledSessionsReportPage({
                   </td>
                   <td>{r.deductedCount}</td>
                   <td>{r.deductedMinutes}</td>
+                  <td>{cls.capacity===1 ? r.cancellationTutorMinutes??(charged?Math.round((+r.session.endAt- +r.session.startAt)/60000):0) : "—"}</td>
                   <td>{r.package ? `${r.package.type} (${r.package.id.slice(0, 8)})` : "-"}</td>
                   <td>{cancellationRequesterLabel(r.cancellationRequestedBy,lang)}</td>
                   <td>{r.cancellationReason || r.note?.trim() || "-"}</td>

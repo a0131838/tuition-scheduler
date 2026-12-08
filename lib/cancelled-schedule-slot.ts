@@ -5,7 +5,7 @@ type Db = typeof prisma | Prisma.TransactionClient;
 type CancelledLesson = {
   studentId: string | null;
   class: { capacity: number; oneOnOneStudentId: string | null };
-  attendances: Array<{ studentId: string; status: string; excusedCharge: boolean; deductedMinutes: number; deductedCount: number }>;
+  attendances: Array<{ studentId: string; status: string; cancellationTutorMinutes?:number|null; excusedCharge: boolean; deductedMinutes: number; deductedCount: number }>;
 };
 
 // A cancellation with financial effects must use the existing finance-aware flow.
@@ -14,7 +14,7 @@ export function canReuseCancelledSlot(session: CancelledLesson) {
   if (session.class.capacity !== 1 || !owner || session.attendances.length !== 1) return false;
   const rows = session.attendances.filter((row) => row.studentId === owner);
   return rows.length === 1 && rows[0].status === "EXCUSED" && !rows[0].excusedCharge
-    && rows[0].deductedMinutes === 0 && rows[0].deductedCount === 0;
+    && !rows[0].cancellationTutorMinutes && rows[0].deductedMinutes === 0 && rows[0].deductedCount === 0;
 }
 
 export async function findSlotCollision(db: Db, classId: string, startAt: Date, endAt: Date) {

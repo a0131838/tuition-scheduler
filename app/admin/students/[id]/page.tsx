@@ -1794,7 +1794,7 @@ export default async function StudentDetailPage({
   const upcomingAttendance = upcomingSessionIds.length
     ? await prisma.attendance.findMany({
         where: { studentId, sessionId: { in: upcomingSessionIds } },
-        select: { sessionId: true, status: true, excusedCharge: true, deductedMinutes: true, cancellationRequestedBy: true, cancellationReason: true },
+        select: { sessionId: true, status: true, excusedCharge: true, cancellationTutorMinutes:true, deductedMinutes: true, cancellationRequestedBy: true, cancellationReason: true },
       })
     : [];
   const parentCancellationCount = excusedCount;
@@ -1836,7 +1836,7 @@ export default async function StudentDetailPage({
   const monthAttendance = monthSessionIds.length
     ? await prisma.attendance.findMany({
         where: { studentId, sessionId: { in: monthSessionIds } },
-        select: { sessionId: true, status: true, excusedCharge: true, cancellationRequestedBy: true, cancellationReason: true },
+        select: { sessionId: true, status: true, excusedCharge: true, cancellationTutorMinutes:true, deductedMinutes:true, cancellationRequestedBy: true, cancellationReason: true },
       })
     : [];
   const monthAttendanceMap = new Map(monthAttendance.map((a) => [a.sessionId, a]));
@@ -2760,6 +2760,9 @@ export default async function StudentDetailPage({
         sessionId={s.id}
         initialCancelled={cancelled}
         initialCharge={Boolean(att?.excusedCharge)}
+        allowMinutes={viewer?.role==="ADMIN" && !viewer.isObserver && !ticketExecutionContext && s.class.capacity===1 && s.studentId===studentId}
+        initialStudentMinutes={att?.deductedMinutes}
+        initialTutorMinutes={att?.cancellationTutorMinutes}
         initialRequestedBy={att?.cancellationRequestedBy}
         initialNote={att?.cancellationReason}
         durationMinutes={Math.round((s.endAt.getTime()-s.startAt.getTime())/60000)}
@@ -4691,6 +4694,9 @@ export default async function StudentDetailPage({
                     sessionId={s.id}
                     initialCancelled={cancelled}
                     initialCharge={Boolean(att?.excusedCharge)}
+        allowMinutes={viewer?.role==="ADMIN" && !viewer.isObserver && !ticketExecutionContext && s.class.capacity===1 && s.studentId===studentId}
+        initialStudentMinutes={att?.deductedMinutes}
+        initialTutorMinutes={att?.cancellationTutorMinutes}
                               initialRequestedBy={att?.cancellationRequestedBy}
                               initialNote={att?.cancellationReason}
                               durationMinutes={Math.round((s.endAt.getTime()-s.startAt.getTime())/60000)}

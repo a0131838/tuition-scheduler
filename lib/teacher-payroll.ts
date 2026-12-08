@@ -120,6 +120,7 @@ export type PayrollTeacherDetailSessionRow = {
   paymentTreatment: PayrollPaymentTreatment;
   isCompleted: boolean;
   isChargedExcused: boolean;
+  cancellationTutorMinutes?: number | null;
   pendingReason: PayrollPendingReason | null;
   usedRateFallback: boolean;
 };
@@ -843,7 +844,7 @@ export async function loadTeacherPayroll(month: string, scopeInput?: string | nu
           level: { select: { id: true, name: true } },
         },
       },
-      attendances: { select: { studentId: true, status: true, excusedCharge: true, deductedMinutes: true, deductedCount: true } },
+      attendances: { select: { studentId: true, status: true, cancellationTutorMinutes:true, excusedCharge: true, deductedMinutes: true, deductedCount: true } },
       feedbacks: { select: { teacherId: true, content: true } },
     },
     orderBy: { startAt: "asc" },
@@ -956,7 +957,7 @@ export async function loadTeacherPayroll(month: string, scopeInput?: string | nu
     if (scope === "completed" && !completed) continue;
     const chargedExcused = hasChargedExcusedAttendance(s);
 
-    const totalMinutes = Math.max(0, Math.round((s.endAt.getTime() - s.startAt.getTime()) / 60000));
+    const totalMinutes = cancellationPayMinutes(s);
     if (!Number.isFinite(totalMinutes) || totalMinutes <= 0) continue;
 
     const courseId = s.class.course.id;
@@ -1177,7 +1178,7 @@ export async function loadTutorCostCutoffReport(month: string) {
           level: { select: { id: true, name: true } },
         },
       },
-      attendances: { select: { studentId: true, status: true, excusedCharge: true, deductedMinutes: true, deductedCount: true } },
+      attendances: { select: { studentId: true, status: true, cancellationTutorMinutes:true, excusedCharge: true, deductedMinutes: true, deductedCount: true } },
       feedbacks: { select: { teacherId: true, content: true } },
     },
     orderBy: { startAt: "asc" },
@@ -1257,7 +1258,7 @@ export async function loadTutorCostCutoffReport(month: string) {
     );
     if (!completion.completed) continue;
 
-    const minutes = Math.max(0, Math.round((session.endAt.getTime() - session.startAt.getTime()) / 60000));
+    const minutes = cancellationPayMinutes(session);
     if (!minutes) continue;
 
     const courseId = session.class.course.id;
@@ -1360,8 +1361,17 @@ function resolveSessionStudentName(session: {
   return names.join(", ");
 }
 
+function cancellationPayMinutes(session: {
+  startAt:Date; endAt:Date;
+  attendances: Array<{status:string; cancellationTutorMinutes?:number|null}>;
+}) {
+  const booked = Math.max(0, Math.round((session.endAt.getTime() - session.startAt.getTime()) / 60000));
+  const row=session.attendances.find(a=>a.status==="EXCUSED" && a.cancellationTutorMinutes!=null);
+  return row?.cancellationTutorMinutes ?? booked;
+}
+
 function hasChargedExcusedAttendance(session: {
-  attendances: Array<{ status: string; excusedCharge?: boolean | null; deductedMinutes?: number | null; deductedCount?: number | null }>;
+  attendances: Array<{ status: string; cancellationTutorMinutes?: number | null; excusedCharge?: boolean | null; deductedMinutes?: number | null; deductedCount?: number | null }>;
 }) {
   return (session.attendances ?? []).some(
     (a) =>
@@ -1377,8 +1387,10 @@ function isFullyCancelledSessionForPayroll(session: {
     oneOnOneStudentId?: string | null;
     enrollments?: Array<{ studentId?: string | null }>;
   };
-  attendances: Array<{ studentId?: string | null; status: string; excusedCharge?: boolean | null; deductedMinutes?: number | null; deductedCount?: number | null }>;
+  attendances: Array<{ studentId?: string | null; status: string; cancellationTutorMinutes?: number | null; excusedCharge?: boolean | null; deductedMinutes?: number | null; deductedCount?: number | null }>;
 }) {
+  const custom=session.attendances.find(a=>a.status==="EXCUSED" && a.cancellationTutorMinutes!=null);
+  if(custom) return custom.cancellationTutorMinutes===0;
   const cancelledSet = new Set(
     (session.attendances ?? [])
       .filter((a) => a.status === "EXCUSED")
@@ -1411,7 +1423,7 @@ function isSessionCompleted(
     studentId?: string | null;
     teacherId: string | null;
     class: { teacherId: string; capacity?: number | null; oneOnOneStudentId?: string | null; enrollments?: Array<{ studentId?: string | null }> };
-    attendances: Array<{ studentId?: string | null; status: string; excusedCharge?: boolean | null; deductedMinutes?: number | null; deductedCount?: number | null }>;
+    attendances: Array<{ studentId?: string | null; status: string; cancellationTutorMinutes?: number | null; excusedCharge?: boolean | null; deductedMinutes?: number | null; deductedCount?: number | null }>;
     feedbacks: Array<{ teacherId: string; content: string }>;
   },
   teacherId: string
@@ -1425,7 +1437,7 @@ export function getSessionCompletionState(
     studentId?: string | null;
     teacherId: string | null;
     class: { teacherId: string; capacity?: number | null; oneOnOneStudentId?: string | null; enrollments?: Array<{ studentId?: string | null }> };
-    attendances: Array<{ studentId?: string | null; status: string; excusedCharge?: boolean | null; deductedMinutes?: number | null; deductedCount?: number | null }>;
+    attendances: Array<{ studentId?: string | null; status: string; cancellationTutorMinutes?: number | null; excusedCharge?: boolean | null; deductedMinutes?: number | null; deductedCount?: number | null }>;
     feedbacks: Array<{ teacherId: string; content: string }>;
   },
   teacherId: string
@@ -1440,7 +1452,7 @@ export function getSessionCompletionState(
   // A charged cancellation is itself the auditable payable event. Requiring a
   // normal lesson feedback for a lesson that did not take place would leave
   // payroll permanently pending and force staff to create false feedback.
-  if (attendanceReady && hasChargedExcusedAttendance(session)) {
+  if (attendanceReady && (hasChargedExcusedAttendance(session) || session.attendances.some(a=>a.status==="EXCUSED" && (a.cancellationTutorMinutes??0)>0))) {
     return { completed: true, pendingReason: null };
   }
   const completed = attendanceReady && hasFeedback;
@@ -1485,7 +1497,7 @@ export async function loadTeacherPayrollDetail(month: string, teacherId: string,
           level: { select: { id: true, name: true } },
         },
       },
-      attendances: { select: { studentId: true, status: true, excusedCharge: true, deductedMinutes: true, deductedCount: true } },
+      attendances: { select: { studentId: true, status: true, cancellationTutorMinutes:true, excusedCharge: true, deductedMinutes: true, deductedCount: true } },
       feedbacks: { select: { teacherId: true, content: true } },
     },
     orderBy: { startAt: "asc" },
@@ -1545,7 +1557,7 @@ export async function loadTeacherPayrollDetail(month: string, teacherId: string,
     if (scope === "completed" && !completed) continue;
     const chargedExcused = hasChargedExcusedAttendance(s);
 
-    const minutes = Math.max(0, Math.round((s.endAt.getTime() - s.startAt.getTime()) / 60000));
+    const minutes = cancellationPayMinutes(s);
     if (!minutes) continue;
 
     const courseId = s.class.course.id;
@@ -1618,6 +1630,7 @@ export async function loadTeacherPayrollDetail(month: string, teacherId: string,
       paymentTreatment,
       isCompleted: completed,
       isChargedExcused: chargedExcused,
+      cancellationTutorMinutes:s.attendances.find(a=>a.status==="EXCUSED")?.cancellationTutorMinutes,
       pendingReason: completion.pendingReason,
       usedRateFallback: resolvedRate.usedFallback,
     });

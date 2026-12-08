@@ -426,6 +426,7 @@ export async function saveAdminAttendanceInTransaction(tx: Prisma.TransactionCli
   await tx.$queryRaw`SELECT id FROM "Session" WHERE id = ${input.sessionId} FOR UPDATE`;
   const session=await tx.session.findUnique({where:{id:input.sessionId},include:{class:{include:{enrollments:true}},attendances:true}});
   if(!session) throw new Error('Session not found / 课程不存在');
+  if(session.attendances.some(a=>a.cancellationTutorMinutes!=null)) throw new Error("Edit special cancellations in the student calendar / 请在学生课表修改特殊取消记录");
   const roster=resolveAttendanceRoster(session);
   if(roster.needsReview)throw new Error("Student assignment needs review / 请先核对课次学生归属");
   const studentIds=roster.students.map(s=>s.id);

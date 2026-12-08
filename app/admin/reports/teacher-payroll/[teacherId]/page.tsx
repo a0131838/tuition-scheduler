@@ -679,6 +679,7 @@ export default async function TeacherPayrollDetailPage({
                 <td>{formatMoneyCents(row.hourlyRateCents, row.currencyCode)}</td>
                 <td>
                   <div style={{ display: "grid", gap: 5 }}>
+                    {row.cancellationTutorMinutes!=null && <strong>{t(lang,"Cancellation pay","取消计薪")} · {row.cancellationTutorMinutes} min</strong>}
                     {row.isChargedExcused ? <span style={{ color: "#9a3412", fontWeight: 700 }}>{t(lang, "Cancelled+Charged", "取消但扣课时")}</span> : null}
                     <span style={{ color: row.paymentTreatment.payMode === "INCLUDED_IN_SALARY" ? "#1d4ed8" : "#166534", fontWeight: 700 }}>
                       {lessonPayModeLabel(lang, row.paymentTreatment.payMode)}
