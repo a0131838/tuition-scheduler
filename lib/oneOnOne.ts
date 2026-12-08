@@ -53,7 +53,15 @@ export async function getOrCreateOneOnOneGroup(input: {
   });
 }
 
-export async function getOrCreateOneOnOneClassForStudent(input: OneOnOneClassInput) {
+export function getOrCreateOneOnOneClassForStudent(input: OneOnOneClassInput) {
+  return resolveClass(input, false);
+}
+
+export function findOneOnOneClassForPreview(input: OneOnOneClassInput) {
+  return resolveClass(input, true);
+}
+
+async function resolveClass(input: OneOnOneClassInput, previewOnly: boolean) {
   const {
     teacherId,
     studentId,
@@ -141,14 +149,11 @@ export async function getOrCreateOneOnOneClassForStudent(input: OneOnOneClassInp
     }
   }
 
-  const group = await getOrCreateOneOnOneGroup({
-    teacherId,
-    courseId,
-    subjectId,
-    levelId,
-    campusId,
-    roomId,
-  });
+  const location = { teacherId, courseId, subjectId, levelId, campusId, roomId };
+  const group = previewOnly
+    ? await prisma.oneOnOneGroup.findFirst({ where: location })
+    : await getOrCreateOneOnOneGroup(location);
+  if (!group) return null;
 
   let cls = await prisma.class.findFirst({
     where: {
@@ -157,6 +162,8 @@ export async function getOrCreateOneOnOneClassForStudent(input: OneOnOneClassInp
       oneOnOneStudentId: null,
     },
   });
+
+  if (previewOnly) return cls;
 
   if (!cls) {
     cls = await prisma.class.create({

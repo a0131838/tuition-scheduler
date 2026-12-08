@@ -3,7 +3,8 @@ import { roomReservationConflict } from "@/lib/room-reservation-conflict";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isStrictSuperAdmin, requireAdmin } from "@/lib/auth";
-import { getOrCreateOneOnOneClassForStudent } from "@/lib/oneOnOne";
+import { validSelection } from "@/lib/quick-schedule-preview";
+import { findOneOnOneClassForPreview, getOrCreateOneOnOneClassForStudent } from "@/lib/oneOnOne";
 import { findStudentCourseEnrollment, formatEnrollmentConflict } from "@/lib/enrollment-conflict";
 import { getSchedulablePackageDecision } from "@/lib/scheduling-package";
 import {
@@ -94,7 +95,7 @@ function canTeachSubject(teacher: any, subjectId?: string | null) {
 async function validateQuickScheduleRow(
   db: DbClient,
   opts: {
-    classId: string;
+    classId: string | null;
     teacherId: string;
     studentId: string;
     courseId: string;
@@ -259,7 +260,7 @@ async function validateQuickScheduleRow(
     }
   }
 
-  if (!reason) {
+  if (!reason && classId) {
     const dupSession = await findSlotCollision(db, classId, startAt, endAt);
     if (dupSession && canReuseCancelledSlot(dupSession)
       && (dupSession.studentId ?? dupSession.class.oneOnOneStudentId) === studentId) {
@@ -307,6 +308,10 @@ async function schedule(req: Request, { params }: { params: Promise<{ id: string
   }
   if (mode !== "create" && mode !== "preview") return bad("Invalid mode");
   if (onConflict !== "reject" && onConflict !== "skip") return bad("Invalid onConflict");
+  const selected: unknown = body?.reviewedWeeks;
+  if (selected !== undefined && (mode !== "create" || !validSelection(selected, repeatWeeks, onConflict))) {
+    return bad("Invalid reviewed weeks / 请重新检查排课日期", 409);
+  }
   if (Boolean(ticketId) !== Boolean(ticketActionId)) return bad("Invalid ticket action context", 409);
   if (mode === "create" && ticketId && onConflict !== "reject") {
     return bad("Ticket work orders require reject-on-conflict mode", 409);
@@ -372,7 +377,8 @@ async function schedule(req: Request, { params }: { params: Promise<{ id: string
   }
   let cls: Awaited<ReturnType<typeof getOrCreateOneOnOneClassForStudent>>;
   try {
-    cls = await getOrCreateOneOnOneClassForStudent({
+    const resolveClass = mode === "preview" ? findOneOnOneClassForPreview : getOrCreateOneOnOneClassForStudent;
+    cls = await resolveClass({
       teacherId,
       studentId,
       courseId,
@@ -394,7 +400,7 @@ async function schedule(req: Request, { params }: { params: Promise<{ id: string
     }
     return bad(msg || "Quick schedule failed", 500);
   }
-  if (!cls) return bad("Failed to create class", 500);
+  if (!cls && mode === "create") return bad("Failed to create class", 500);
 
   const oneWeekMs = 7 * 24 * 60 * 60 * 1000;
   const rows: Array<{ index: number; startAt: string; endAt: string; ok: boolean; reason?: string; created?: boolean; sessionId?: string }> = [];
@@ -404,8 +410,14 @@ async function schedule(req: Request, { params }: { params: Promise<{ id: string
   for (let i = 0; i < repeatWeeks; i++) {
     const currentStart = new Date(startAt.getTime() + i * oneWeekMs);
     const currentEnd = new Date(currentStart.getTime() + durationMin * 60 * 1000);
+    if (Array.isArray(selected) && !selected.includes(i + 1)) {
+      rows.push({ index: i + 1, startAt: currentStart.toISOString(), endAt: currentEnd.toISOString(),
+        ok: false, reason: "Skipped at review / 检查时已跳过" });
+      skipped++;
+      continue;
+    }
     const reason = await validateQuickScheduleRow(prisma, {
-      classId: cls.id,
+      classId: cls?.id ?? null,
       teacherId,
       studentId,
       courseId,
@@ -433,7 +445,7 @@ async function schedule(req: Request, { params }: { params: Promise<{ id: string
       continue;
     }
 
-    if (mode === "create" && onConflict === "reject") {
+    if (mode === "create" && cls && onConflict === "reject") {
       try {
         const createdRows = await prisma.$transaction(async (tx) => {
           const txResult = await runRejectQuickScheduleBatch({
@@ -509,7 +521,7 @@ async function schedule(req: Request, { params }: { params: Promise<{ id: string
       break;
     }
 
-    if (mode === "create") {
+    if (mode === "create" && cls) {
       const batchResult: { createdRows: boolean[]; skippedReasons: string[] } = await prisma.$transaction(async (tx) => {
         return runSkipQuickScheduleBatch({
           total: 1,

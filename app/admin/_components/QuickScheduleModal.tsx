@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { reviewedWeeks, type PreviewRow } from "@/lib/quick-schedule-preview";
 import NoticeBanner from "@/app/admin/_components/NoticeBanner";
 import StudentPackageBalanceCard from "@/app/admin/_components/StudentPackageBalanceCard";
 import { campusRequiresRoom } from "@/lib/campus";
@@ -154,6 +155,11 @@ export default function QuickScheduleModal({
   const [showUnavailable,setShowUnavailable] = useState(false);
 
   const [previewKey,setPreviewKey] = useState("");
+  const guided = Boolean(workspaceLang && !transferSourceSessionId);
+  const [completed, setCompleted] = useState("");
+  const pending = useRef(false);
+  const feedback = useRef<HTMLDivElement>(null);
+  const [checking, setChecking] = useState("");
   const dirty = useRef(false);
   const router = useRouter();
   const pathname = usePathname();
@@ -184,7 +190,7 @@ export default function QuickScheduleModal({
   const [mode, setMode] = useState<"create" | "reschedule">(quickMode === "reschedule" ? "reschedule" : "create");
   const [repeatWeeks, setRepeatWeeks] = useState(initialRepeat ? String(repeatParam) : "1");
   const [onConflict, setOnConflict] = useState<"reject" | "skip">(initialRepeat && searchParams.get("quickConflict")==="skip" ? "skip" : "reject");
-  const [previewRows, setPreviewRows] = useState<Array<{ index: number; startAt: string; endAt: string; ok: boolean; reason?: string }>>([]);
+  const [previewRows, setPreviewRows] = useState<PreviewRow[]>([]);
   const [dialogOpen,setDialogOpen] = useState(Boolean(openOnLoad));
   const staleTarget = Boolean(workspaceLang && quickSessionId && !sessionOptions.some(s=>s.id===quickSessionId));
   const [selectedSessionId, setSelectedSessionId] = useState(
@@ -193,7 +199,7 @@ export default function QuickScheduleModal({
       : staleTarget ? "" : sessionOptions[0]?.id ?? ""
   );
   const [rescheduleScope, setRescheduleScope] = useState<"single" | "future">("single");
-  const slotKey = JSON.stringify([subjectId,levelId,campusId,roomId,startAt,durationMin,repeatWeeks,onConflict]);
+  const slotKey = JSON.stringify([studentId,ticketExecutionContext?.ticketId,ticketExecutionContext?.actionId,recurring,subjectId,levelId,campusId,roomId,startAt,durationMin,repeatWeeks,onConflict]);
   const matchesSearch = subjectId===quickSubjectId && levelId===quickLevelId && campusId===quickCampusId && roomId===quickRoomId && startAt===quickStartAt && Number(durationMin)===quickDurationMin;
   const finish = startAt && Number(durationMin)>0 ? new Date(new Date(startAt).getTime()+Number(durationMin)*60000) : null;
   const baseHref = useMemo(() => {
@@ -227,6 +233,7 @@ export default function QuickScheduleModal({
     setRescheduleScope("single");
   };
   const closeAndClear = () => {
+    if (completed) { window.location.replace(baseHref); return; }
     if (isScheduling || (workspaceLang && dirty.current && !confirm(tr("Discard this draft?", "放弃尚未保存的排课内容？")))) return;
     dialogRef.current?.close();
     if (ticketExecutionContext?.returnHref) {
@@ -242,7 +249,10 @@ export default function QuickScheduleModal({
   };
 
   function scheduleWithTeacher(teacherId: string) {
-    if (!canSchedule || isScheduling) return;
+    if (!canSchedule || isScheduling || pending.current || isFinding) return;
+    if (guided && (!matchesSearch || teacherId !== reviewedTeacher?.id || !review?.allowed)) return;
+    pending.current = true;
+    setPreviewKey("");
     setCancelledSessionId("");
     setScheduleErr("");
     setScheduleMsg("");
@@ -262,6 +272,7 @@ export default function QuickScheduleModal({
             startAt,
             durationMin: Number(durationMin),
             mode: "create",
+            reviewedWeeks: guided ? review?.available : undefined,
             repeatWeeks: Number(repeatWeeks),
             onConflict,
             ticketId: ticketExecutionContext?.ticketId,
@@ -288,8 +299,13 @@ export default function QuickScheduleModal({
         }
         if (Number(data.created) === 0 || Number(data.skipped) > 0) {
           setPreviewRows(Array.isArray(data.rows) ? data.rows : []);
+          if (guided && Number(data.created) > 0) {
+            dirty.current = false;
+            setCompleted(tr("Scheduled " + data.created + ", skipped " + data.skipped, "已排 " + data.created + " 节，跳过 " + data.skipped + " 节"));
+            return;
+          }
           setScheduleErr(`Created ${data.created ?? 0}, skipped ${data.skipped ?? 0} / 已排 ${data.created ?? 0} 节，跳过 ${data.skipped ?? 0} 节`);
-          router.refresh();
+          if (!guided) router.refresh();
           return;
         }
         setScheduleMsg(`OK (${data?.created ?? 0}/${data?.total ?? Number(repeatWeeks)})`);
@@ -317,15 +333,19 @@ export default function QuickScheduleModal({
         restoreStudentDetailHashAfterRefresh(sectionHash);
         router.refresh();
       } catch {
-        setScheduleErr("Schedule failed: network or server error");
+        setScheduleErr(tr("Connection lost. Check the calendar before retrying.", "连接中断，请先核对课表，避免重复排课。"));
       } finally {
+        pending.current = false;
         setIsScheduling(false);
       }
     })();
   }
 
   function previewWithTeacher(teacherId: string) {
-    if (!canSchedule) return;
+    if (!canSchedule || isScheduling || pending.current || isFinding || (guided && !matchesSearch)) return;
+    pending.current = true;
+    setChecking(teacherId);
+    setPreviewKey("");
     setCancelledSessionId("");
     setScheduleErr("");
     setScheduleMsg("");
@@ -358,12 +378,19 @@ export default function QuickScheduleModal({
           setScheduleErr(String(data?.message ?? `Preview failed (HTTP ${res.status})`));
           return;
         }
+        if (guided && (data.mode !== "preview" || !Array.isArray(data.rows) ||
+          !reviewedWeeks(data.rows, Number(repeatWeeks), onConflict))) {
+          setScheduleErr(tr("Incomplete results. Check again.", "检查结果不完整，请重新检查。"));
+          return;
+        }
         setPreviewKey(teacherId+slotKey);
         setPreviewRows(Array.isArray(data?.rows) ? data.rows : []);
         setScheduleMsg("");
       } catch {
-        setScheduleErr("Preview failed: network or server error");
+        setScheduleErr(tr("Check failed. Please retry.", "检查失败，请重试。"));
       } finally {
+        pending.current = false;
+        setChecking("");
         setIsScheduling(false);
       }
     })();
@@ -459,6 +486,13 @@ export default function QuickScheduleModal({
       return a.name.localeCompare(b.name);
     });
   }, [candidates, quickTeacherId, transferSourceSessionId, workspaceLang, familiarTeachers]);
+  const reviewedTeacher = orderedCandidates.find(c => c.ok && previewKey === c.id + slotKey);
+  const review = reviewedTeacher && matchesSearch ? reviewedWeeks(previewRows, Number(repeatWeeks), onConflict) : null;
+  const count = review?.available.length ?? 0;
+  const minutes = count * Number(durationMin);
+  useEffect(() => {
+    if (guided && (scheduleErr || previewRows.length)) feedback.current?.scrollIntoView({ block: "start" });
+  }, [guided, scheduleErr, previewRows]);
 
   useEffect(() => {
     if (openOnLoad) {
@@ -525,6 +559,9 @@ export default function QuickScheduleModal({
 
   function submitFind(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (isScheduling || pending.current) return;
+    setPreviewKey("");
+    setPreviewRows([]);
     setFormWarn("");
     if (campusId && roomRequired && !roomId) {
       setFormWarn(labels.roomRequiredOffline);
@@ -599,7 +636,7 @@ export default function QuickScheduleModal({
         `}</style>
         <h3 style={{ marginTop: 0 }}>{labels.title}</h3>
         {studentName ? <p style={{ fontWeight: 700 }}>{studentName}{transferSourceSessionId ? " · Transfer / 接课" : ""}</p> : null}
-        <form onChange={()=>{dirty.current=true}} onSubmit={event=>{if(mode==="reschedule"){event.preventDefault();return} submitFind(event)}} style={{ display: "grid", gap: 10 }}>
+        <form inert={isScheduling || Boolean(completed)} hidden={Boolean(completed)} onChange={()=>{dirty.current=true}} onSubmit={event=>{if(mode==="reschedule"){event.preventDefault();return} submitFind(event)}} style={{ display: completed ? "none" : "grid", gap: 10 }}>
           <label>
             {labels.mode}:
             <select
@@ -811,10 +848,11 @@ export default function QuickScheduleModal({
             )}
           </div>
         </form>
-        <div style={{ marginTop: 12 }}>
+        <div ref={feedback} aria-live="polite" style={{ marginTop: 12, scrollMarginTop: 12 }}>
+          {completed && <NoticeBanner type="success" title={labels.status} message={completed} />}
           {warning ? <NoticeBanner type="warn" title={labels.status} message={warning} /> : null}
           {!warning && formWarn ? <NoticeBanner type="warn" title={labels.status} message={formWarn} /> : null}
-          {!warning && !formWarn && scheduleErr ? <NoticeBanner type="error" title={labels.status} message={scheduleErr} /> : null}
+          {scheduleErr ? <NoticeBanner type="error" title={labels.status} message={scheduleErr} /> : null}
           {cancelledSessionId ? <button type="button" disabled={isScheduling} onClick={async () => {
             if (!window.confirm("Restore the original cancelled lesson? / 确认恢复原来已取消的课程？")) return;
             setIsScheduling(true);
@@ -836,9 +874,20 @@ export default function QuickScheduleModal({
             <NoticeBanner type="success" title={labels.status} message={scheduleMsg} />
           ) : null}
 
-          {mode === "create" && previewRows.length > 0 ? (
+          {guided && isScheduling && mode === "create" && (
+            <p role="status">{checking ? tr("Checking dates…", "正在逐节检查…") : tr("Scheduling…", "正在提交排课…")}</p>
+          )}
+          {mode === "create" && previewRows.length > 0 && (!guided || !previewKey || review) ? (
             <div style={{ marginBottom: 10 }}>
-              <div style={{ fontWeight: 700, marginBottom: 6 }}>{labels.previewTitle} · {orderedCandidates.find(c=>previewKey===c.id+slotKey)?.name}</div>
+              <div style={{ fontWeight: 700, marginBottom: 6 }}>
+                {guided ? (review ? tr("Review before confirming", "核对排课 · 尚未提交") : tr("Scheduling result", "排课结果")) : labels.previewTitle}
+                {reviewedTeacher && " · " + reviewedTeacher.name}
+              </div>
+              {guided && review && <div style={{ color: "#115e59", marginBottom: 8 }}>
+                {tr(count + " of " + repeatWeeks + " available, " + review.conflicts + (review.conflicts === 1 ? " conflict" : " conflicts"),
+                  "共 " + repeatWeeks + " 节，可排 " + count + " 节，冲突 " + review.conflicts + " 节")}
+                {review.allowed && " · " + (minutes % 3 === 0 ? tr("Planned duration: " + minutes / 60 + " h", "预计排课 " + minutes / 60 + " 小时") : tr("Planned duration: " + minutes + " min", "预计排课 " + minutes + " 分钟"))}
+              </div>}
               <table cellPadding={8} style={{ borderCollapse: "collapse", width: "100%" }}>
                 <thead>
                   <tr style={{ background: "#f5f5f5" }}>
@@ -852,14 +901,31 @@ export default function QuickScheduleModal({
                     <tr key={r.index} style={{ borderTop: "1px solid #eee" }}>
                       <td>{r.index}</td>
                       <td>{formatBusinessDateTime(new Date(r.startAt))}</td>
-                      <td style={{ color: r.ok ? "#0a7" : "#b00" }}>{r.ok ? labels.available : r.reason}</td>
+                      <td style={{ color: r.ok ? "#0a7" : "#b00" }}>{r.ok ? (guided && !previewKey ? tr("Scheduled", "已排课") : labels.available) : r.reason}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              {guided && review && reviewedTeacher && (
+                <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+                  {!review.allowed ? <strong style={{ color: "#9a3412" }}>
+                    {count === 0 ? tr("No available dates. Change the time or teacher.", "没有可排日期，请调整时间或更换老师。")
+                      : tr("Reject on conflict is selected. Resolve conflicts before scheduling.", "已选遇冲突全部拒绝，请调整排课条件后重新检查。")}
+                  </strong> : <>
+                    {review.conflicts > 0 && <strong style={{ color: "#92400e" }}>{tr("Only available dates will be scheduled.", "将跳过冲突日期，只提交上方可排的课次。")}</strong>}
+                    <button type="button" disabled={isScheduling || isFinding} style={{ background: "#08665c", color: "white" }}
+                      onClick={() => scheduleWithTeacher(reviewedTeacher.id)}>
+                      {tr("Confirm scheduling (" + count + ")", "确认排课（" + count + " 节）")} · {reviewedTeacher.name}
+                    </button>
+                  </>}
+                </div>
+              )}
             </div>
           ) : null}
 
+          {completed ? <button type="button" onClick={closeAndClear}>{tr("Back to calendar", "返回课表")}</button> : <>
+          {guided && matchesSearch && mode === "create" && orderedCandidates.some(c => c.ok) &&
+            <p style={{ fontSize: 13, color: "#475569" }}>{tr("Check each date first. Lessons are created only after confirmation.", "先检查每节课的时间和冲突，确认后才会排入课表。")}</p>}
           {workspaceLang && matchesSearch && mode==="create" && orderedCandidates.some(c=>!c.ok) && <button type="button" onClick={()=>setShowUnavailable(!showUnavailable)}>{showUnavailable?tr("Hide unavailable","收起不可用老师"):tr("Show unavailable","查看不可用老师")} ({orderedCandidates.filter(c=>!c.ok).length})</button>}
           {mode === "create" && subjectId && campusId && (roomId || !roomRequired) && startAt && (!workspaceLang || matchesSearch) ? (
             orderedCandidates.length === 0 || (workspaceLang && !showUnavailable && !orderedCandidates.some(c=>c.ok)) ? (
@@ -888,12 +954,17 @@ export default function QuickScheduleModal({
                         {c.ok ? c.statusLabel ?? labels.available : c.reason}
                       </td>
                       <td>
-                        {c.ok ? (
+                        {c.ok && guided ? (
+                          <button type="button" disabled={isScheduling || isFinding} onClick={() => previewWithTeacher(c.id)}
+                            style={{ background: "#08665c", color: "white", whiteSpace: "normal", height: "auto" }}>
+                            {checking === c.id ? tr("Checking…", "检查中…") : tr("Check & schedule", "检查并排课")}
+                          </button>
+                        ) : c.ok ? (
                           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                             <button type="button" onClick={() => previewWithTeacher(c.id)} disabled={isScheduling}>
                               {isScheduling ? `${labels.preview}...` : labels.preview}
                             </button>
-                            <button type="button" onClick={() => scheduleWithTeacher(c.id)} disabled={isScheduling || Boolean(workspaceLang && !transferSourceSessionId && (previewKey!==c.id+slotKey || !previewRows.some(row=>row.ok)))}>
+                            <button type="button" onClick={() => scheduleWithTeacher(c.id)} disabled={isScheduling || isFinding}>
                               {isScheduling ? `${labels.schedule}...` : labels.schedule}
                             </button>
                           </div>
@@ -909,6 +980,7 @@ export default function QuickScheduleModal({
           ) : mode === "create" ? (
             <div style={{ color: "#999" }}>{labels.chooseHint}</div>
           ) : null}
+          </>}
         </div>
       </dialog>
     </div>

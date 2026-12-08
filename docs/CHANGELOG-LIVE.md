@@ -1,5 +1,12 @@
 # CHANGELOG LIVE
 
+## 2026-12-08-r539
+
+- Release ID: `2026-12-08-r539`
+- Student workspace quick scheduling now checks dates before a single explicit confirmation. Skip mode cannot add dates that were excluded at review.
+- Read-only previews reuse existing class lookup without creating groups, classes or enrolments. Existing server conflict and package checks still run at creation.
+- Verification: production build, backend, full suite with isolated integration tests and browser checks. See `docs/tasks/TASK-20261208-quick-preview.md`. Rollback point: `3b2a776a`.
+
 ## 2026-12-08-r538
 
 - Release ID: `2026-12-08-r538`
