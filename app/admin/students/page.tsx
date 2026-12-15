@@ -20,7 +20,10 @@ import {
   deleteStudentParentIntakeLink,
   listRecentStudentParentIntakes,
 } from "@/lib/student-parent-intake";
-import { listActivePartners } from "@/lib/partners";
+import StudentSourceFilter from "./StudentSourceFilter";
+import { filterByMode, parseMode, type ModeFilter } from "@/lib/student-lesson-mode";
+import { formatBusinessDateTime } from "@/lib/date-only";
+import { LEGACY_XDF_SOURCE_CHANNEL_NAME, listActivePartners } from "@/lib/partners";
 import { studentSchedulingOverview, type StudentScheduleSummary } from "@/lib/student-scheduling-overview";
 
 const PARTNER_TYPE_NAME = "合作方学生";
@@ -71,36 +74,22 @@ function parseRememberedStudentDesk(raw: string) {
   } catch {
     normalizedRaw = raw;
   }
-  if (!normalizedRaw.includes("=")) {
-    return {
-      view: normalizeStudentView(normalizedRaw),
-      sourceChannelId: "",
-      studentTypeId: "",
-      q: "",
-      pageSize: "20",
-      value: normalizeStudentView(normalizedRaw) === "today" ? "" : `view=${normalizeStudentView(normalizedRaw)}`,
-    };
-  }
-  const params = new URLSearchParams(normalizedRaw);
-  const view = normalizeStudentView(String(params.get("view") ?? "").trim());
-  const sourceChannelId = String(params.get("sourceChannelId") ?? "").trim();
-  const studentTypeId = String(params.get("studentTypeId") ?? "").trim();
-  const q = String(params.get("q") ?? "").trim();
-  const pageSize = normalizeStudentPageSize(String(params.get("pageSize") ?? "").trim());
-  const normalized = new URLSearchParams();
-  if (view !== "today") normalized.set("view", view);
-  if (sourceChannelId) normalized.set("sourceChannelId", sourceChannelId);
-  if (studentTypeId) normalized.set("studentTypeId", studentTypeId);
-  if (q) normalized.set("q", q);
-  if (pageSize !== "20") normalized.set("pageSize", pageSize);
+  const params = new URLSearchParams(normalizedRaw.includes("=") ? normalizedRaw : "");
   return {
-    view,
-    sourceChannelId,
-    studentTypeId,
-    q,
-    pageSize,
-    value: normalized.toString(),
+    view: normalizeStudentView(params.get("view") ?? normalizedRaw),
+    sourceChannelId: (params.get("sourceChannelId") ?? "").trim(),
+    studentTypeId: (params.get("studentTypeId") ?? "").trim(),
+    q: (params.get("q") ?? "").trim(),
+    pageSize: normalizeStudentPageSize(params.get("pageSize") ?? ""),
+    scheduling: params.get("scheduling") ?? "",
+    lessonMode: params.get("lessonMode") ?? "",
   };
+}
+
+function studentRowSchedule(summary?: StudentScheduleSummary) {
+  if (!summary) return;
+  const { lastAttended, nextLesson, needsScheduling, missingSubjects } = summary;
+  return { lastAttended, nextLesson, needsScheduling, missingSubjects };
 }
 
 function getSingaporeDayBounds(now = new Date()) {
@@ -129,6 +118,7 @@ export default async function StudentsPage({
     page?: string | string[];
     pageSize?: string | string[];
     view?: string | string[];
+    lessonMode?: string | string[];
     scheduling?: string | string[];
     msg?: string | string[];
     err?: string | string[];
@@ -139,7 +129,7 @@ export default async function StudentsPage({
   const msg = first(sp?.msg).trim();
   const err = first(sp?.err).trim();
   const clearDesk = first(sp?.clearDesk).trim() === "1";
-  const schedulingFilter = ["never", "no_next"].includes(first(sp?.scheduling)) ? first(sp?.scheduling) : "";
+  const hasScheduleParam = sp?.scheduling !== undefined || sp?.lessonMode !== undefined;
   const hasSourceChannelParam = typeof sp?.sourceChannelId !== "undefined";
   const hasStudentTypeParam = typeof sp?.studentTypeId !== "undefined";
   const hasQParam = typeof sp?.q !== "undefined";
@@ -155,33 +145,16 @@ export default async function StudentsPage({
   const customerManager=await customerTeamManager(admin);
   const [customerUsers,customerView]=await Promise.all([eligibleCustomerUsers(),admin.role==="ADMIN"||admin.operationsAdmin?readNetwork(admin,{scope:customerManager?"team":"mine"}):Promise.resolve(null)]);
   const canDeleteParentIntakeLinks = admin.email.trim().toLowerCase() === "zhaohongwei0880@gmail.com";
-  const canResumeRememberedDesk =
-    !clearDesk && !hasExplicitView && !hasSourceChannelParam && !hasStudentTypeParam && !hasQParam && !hasPageSizeParam;
-  const rememberedDesk = canResumeRememberedDesk
-    ? parseRememberedStudentDesk(cookieStore.get(STUDENT_VIEW_COOKIE)?.value ?? "")
-    : {
-        view: "all" as StudentView,
-        sourceChannelId: "",
-        studentTypeId: "",
-        q: "",
-        pageSize: "20",
-        value: "",
-      };
+  const hasExplicitContext = hasExplicitView || hasSourceChannelParam || hasStudentTypeParam || hasQParam || hasPageSizeParam || hasScheduleParam;
+  const rememberedDesk = parseRememberedStudentDesk(
+    !clearDesk && !hasExplicitContext ? cookieStore.get(STUDENT_VIEW_COOKIE)?.value ?? "" : ""
+  );
+  const scheduling = first(sp?.scheduling) || rememberedDesk.scheduling;
+  const schedulingFilter = ["never", "no_next"].includes(scheduling) ? scheduling : "";
   const q = hasQParam ? qParam : rememberedDesk.q;
   const resolvedSourceChannelId = hasSourceChannelParam ? sourceChannelId : rememberedDesk.sourceChannelId;
   const resolvedStudentTypeId = hasStudentTypeParam ? studentTypeId : rememberedDesk.studentTypeId;
-  const view = schedulingFilter ? "all" : hasExplicitView ? normalizeStudentView(requestedView) : "all";
-  const rememberedDeskValue = (() => {
-    const params = new URLSearchParams();
-    if (view !== "today") params.set("view", view);
-    if (resolvedSourceChannelId) params.set("sourceChannelId", resolvedSourceChannelId);
-    if (resolvedStudentTypeId) params.set("studentTypeId", resolvedStudentTypeId);
-    if (q) params.set("q", q);
-    const normalizedPageSize = normalizeStudentPageSize(hasPageSizeParam ? requestedPageSize : rememberedDesk.pageSize);
-    if (normalizedPageSize !== "20") params.set("pageSize", normalizedPageSize);
-    return params.toString();
-  })();
-  const hasExplicitContext = hasExplicitView || hasSourceChannelParam || hasStudentTypeParam || hasQParam || hasPageSizeParam;
+  const view = schedulingFilter ? "all" : hasExplicitView ? normalizeStudentView(requestedView) : rememberedDesk.view;
   const requestedPage = Math.max(1, Number.parseInt(first(sp?.page) || "1", 10) || 1);
   const pageSizeRaw = Number.parseInt(hasPageSizeParam ? requestedPageSize : rememberedDesk.pageSize || "20", 10);
   const pageSize = [20, 50, 100].includes(pageSizeRaw) ? pageSizeRaw : 20;
@@ -238,6 +211,32 @@ export default async function StudentsPage({
   const partnerSourceIds = activePartners.map((partner) => partner.sourceChannelId).filter(Boolean);
   const partnerTypeId = types.find((x) => x.name === PARTNER_TYPE_NAME)?.id ?? "";
 
+  const xdfId = sources.find(s => s.name === LEGACY_XDF_SOURCE_CHANNEL_NAME)?.id;
+  const isXdf = resolvedSourceChannelId === xdfId;
+  const lessonMode = isXdf ? parseMode(first(sp?.lessonMode) || rememberedDesk.lessonMode) : "";
+  const modeLabels: Record<ModeFilter, string> = {
+    "": t(lang, "All", "全部"),
+    online: t(lang, "Online", "线上"),
+    offline: t(lang, "In person", "线下"),
+    mixed: t(lang, "Mixed", "混合"),
+    pending: t(lang, "Unconfirmed", "待确认"),
+  };
+  function badgeFor(id: string) {
+    const lesson = scheduleSummaries.get(id)?.lesson;
+    if (!lesson) return;
+    const reason = lesson.mode === "pending"
+      ? t(lang, "No upcoming lesson or recorded attendance", "暂无后续排课，也没有已出席或迟到记录")
+      : lesson.upcoming ? t(lang, "Upcoming", "后续排课") : t(lang, "Last attended", "最近实到");
+    const details = lesson.evidence.map(e => formatBusinessDateTime(new Date(e.at)) + " · " + e.campus);
+    return {
+      mode: lesson.mode,
+      text: lesson.historical
+        ? lesson.mode === "online" ? t(lang, "Online (historical)", "线上（历史）") : t(lang, "In person (historical)", "线下（历史）")
+        : modeLabels[lesson.mode],
+      hint: [reason, ...details].join(" · "),
+    };
+  }
+
   const where: Record<string, unknown> = {};
   if (resolvedSourceChannelId === MISSING_SOURCE_FILTER) where.sourceChannelId = null;
   else if (resolvedSourceChannelId) where.sourceChannelId = resolvedSourceChannelId;
@@ -246,8 +245,10 @@ export default async function StudentsPage({
     where.createdAt = { gte: todayStart, lt: todayEnd };
   }
   if (view === "today_partner") {
-    if (partnerSourceIds.length > 0) where.sourceChannelId = { in: partnerSourceIds };
-    if (partnerTypeId) where.studentTypeId = partnerTypeId;
+    where.AND = [
+      ...(partnerSourceIds.length ? [{ sourceChannelId: { in: partnerSourceIds } }] : []),
+      ...(partnerTypeId ? [{ studentTypeId: partnerTypeId }] : []),
+    ];
   }
   if (q) {
     where.OR = [
@@ -263,11 +264,19 @@ export default async function StudentsPage({
   }
 
   let scheduleSummaries = new Map<string, StudentScheduleSummary>();
-  if (schedulingFilter) {
+  let modeCounts = filterByMode([], "").counts;
+  if (schedulingFilter || isXdf) {
     const matching = await prisma.student.findMany({ where, select: { id: true } });
-    scheduleSummaries = await studentSchedulingOverview(matching.map((s) => s.id));
-    where.id = { in: matching.filter((s) => schedulingFilter === "never"
-      ? scheduleSummaries.get(s.id)?.neverScheduled : scheduleSummaries.get(s.id)?.needsScheduling).map((s) => s.id) };
+    scheduleSummaries = await studentSchedulingOverview(matching.map(s => s.id));
+    const scoped = matching.flatMap(({ id }) => {
+      const schedule = scheduleSummaries.get(id);
+      if (!schedule || (schedulingFilter === "never" && !schedule.neverScheduled)
+        || (schedulingFilter === "no_next" && !schedule.needsScheduling)) return [];
+      return [{ id, mode: schedule.lesson.mode }];
+    });
+    const filtered = filterByMode(scoped, lessonMode);
+    modeCounts = filtered.counts;
+    where.id = { in: filtered.ids };
   }
 
   const [filteredCount, allStudentsCount] = await Promise.all([
@@ -280,11 +289,11 @@ export default async function StudentsPage({
   const students = await prisma.student.findMany({
     where,
     include: { sourceChannel: true, studentType: true },
-    orderBy: [{ createdAt: "desc" }, { name: "asc" }],
+    orderBy: [{ createdAt: "desc" }, { name: "asc" }, { id: "asc" }],
     skip: (page - 1) * pageSize,
     take: pageSize,
   });
-  if (!schedulingFilter) scheduleSummaries = await studentSchedulingOverview(students.map((s) => s.id));
+  if (!schedulingFilter && !isXdf) scheduleSummaries = await studentSchedulingOverview(students.map((s) => s.id));
 
   const unpaidCounts = students.length
     ? await prisma.coursePackage.groupBy({
@@ -296,14 +305,19 @@ export default async function StudentsPage({
 
   const unpaidMap = new Map(unpaidCounts.map((u) => [u.studentId, u._count._all]));
 
-  const buildPageHref = (targetPage: number, nextView = view) => {
+  const deskParams = (nextView = view) => {
     const params = new URLSearchParams();
+    if (lessonMode) params.set("lessonMode", lessonMode);
     if (schedulingFilter) params.set("scheduling", schedulingFilter);
     if (resolvedSourceChannelId) params.set("sourceChannelId", resolvedSourceChannelId);
     if (resolvedStudentTypeId) params.set("studentTypeId", resolvedStudentTypeId);
     if (q) params.set("q", q);
-    if (nextView !== "today") params.set("view", nextView);
+    params.set("view", nextView);
     params.set("pageSize", String(pageSize));
+    return params;
+  };
+  const buildPageHref = (targetPage: number, nextView = view) => {
+    const params = deskParams(nextView);
     if (targetPage > 1) params.set("page", String(targetPage));
     const queryString = params.toString();
     return queryString ? `/admin/students?${queryString}` : "/admin/students";
@@ -322,7 +336,7 @@ export default async function StudentsPage({
       : view === "all"
         ? t(lang, "No students yet.", "暂无学生")
         : t(lang, "No students added today.", "今天暂无新增学生");
-  const activeFilterCount = [q, resolvedSourceChannelId, resolvedStudentTypeId, schedulingFilter].filter(Boolean).length;
+  const activeFilterCount = [q, resolvedSourceChannelId, resolvedStudentTypeId, schedulingFilter, lessonMode].filter(Boolean).length;
   const filtersOpen = activeFilterCount > 0 || view !== "today";
   const showEmptyQueueCta = filteredCount === 0 && !q && !resolvedSourceChannelId && !resolvedStudentTypeId && view !== "all";
   const hasNarrowScope = view !== "all" || activeFilterCount > 0;
@@ -344,7 +358,7 @@ export default async function StudentsPage({
       <RememberedWorkbenchQueryClient
         cookieKey={STUDENT_VIEW_COOKIE}
         storageKey="adminStudentsPreferredView"
-        value={rememberedDeskValue}
+        value={clearDesk ? "" : deskParams().toString()}
       />
       <WorkbenchScrollMemoryClient storageKey="adminStudentsScroll" />
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
@@ -636,7 +650,7 @@ export default async function StudentsPage({
         <summary style={{ cursor: "pointer", fontWeight: 700 }}>
           {t(lang, "Search & filters", "搜索与筛选")} ({activeFilterCount})
         </summary>
-        <form method="GET" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
+        <form method="GET" autoComplete="off" data-native-submit="1" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
           <select name="scheduling" defaultValue={schedulingFilter} aria-label="Scheduling / 排课筛选">
             <option value="">{t(lang, "All schedules", "全部排课情况")}</option>
             <option value="never">{t(lang, "Never scheduled (active courses)", "从未排课（有效课程）")}</option>
@@ -654,15 +668,22 @@ export default async function StudentsPage({
             <option value="today_partner">{t(lang, "Today Partner Students", "今日合作方新增")}</option>
             <option value="all">{t(lang, "All Students", "全部学生")}</option>
           </select>
-          <select name="sourceChannelId" defaultValue={resolvedSourceChannelId}>
+          <StudentSourceFilter
+            source={resolvedSourceChannelId}
+            xdfId={xdfId}
+            selected={lessonMode}
+            counts={modeCounts}
+            labels={modeLabels}
+            title={t(lang, "Lesson mode", "上课方式")}
+            hint={t(lang, "Upcoming first, then last attendance. Historical = over 90 days ago.", "优先看后续排课，无排课看最近实到。超过90天标为历史。")}
+            mixedHint={t(lang, "Mixed counts toward both modes", "混合同时计入线上、线下，总人数去重")}
+          >
             <option value="">{t(lang, "All Sources", "全部来源")}</option>
             <option value={MISSING_SOURCE_FILTER}>{t(lang, "Not set", "未设置")}</option>
             {sources.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
+              <option key={s.id} value={s.id}>{s.name}</option>
             ))}
-          </select>
+          </StudentSourceFilter>
           <select name="studentTypeId" defaultValue={resolvedStudentTypeId}>
             <option value="">{t(lang, "All Types", "全部类型")}</option>
             {types.map((x) => (
@@ -736,6 +757,7 @@ export default async function StudentsPage({
           birthDate: s.birthDate ? new Date(s.birthDate).toISOString() : null,
           grade: s.grade ?? null,
           sourceName: s.sourceChannel?.name ?? null,
+          lessonBadge: s.sourceChannel?.name === LEGACY_XDF_SOURCE_CHANNEL_NAME ? badgeFor(s.id) : undefined,
           typeName: s.studentType?.name ?? null,
           note: s.note ?? null,
           createdAt: s.createdAt.toISOString(),
@@ -743,7 +765,7 @@ export default async function StudentsPage({
           currentMajor: s.currentMajor ?? null,
           coachingContent: s.coachingContent ?? null,
           unpaidCount: unpaidMap.get(s.id) ?? 0,
-          schedule: scheduleSummaries.get(s.id),
+          schedule: studentRowSchedule(scheduleSummaries.get(s.id)),
         }))}
         sources={sources.map((s) => ({ id: s.id, name: s.name }))}
         types={types.map((x) => ({ id: x.id, name: x.name }))}

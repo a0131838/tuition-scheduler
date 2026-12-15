@@ -1,8 +1,10 @@
+import { lessonModeSummary } from "./student-lesson-mode";
 import { prisma } from "./prisma";
 import { sessionBelongsToStudentsWhere } from "./session-students";
 import { sessionIncludesStudent } from "./session-conflict";
 
 export type StudentScheduleSummary = {
+  lesson: ReturnType<typeof lessonModeSummary>;
   lastAttended: string | null;
   nextLesson: string | null;
   neverScheduled: boolean;
@@ -24,11 +26,11 @@ export async function studentSchedulingOverview(studentIds: string[], now = new 
     where: { OR: [sessionBelongsToStudentsWhere(studentIds), { attendances: { some: { studentId: { in: studentIds } } } }] },
     select: {
       id: true, studentId: true, startAt: true, endAt: true,
-      class: { select: { capacity: true, courseId: true, subjectId: true, oneOnOneStudentId: true,
+      class: { select: { campus: { select: { isOnline: true, name: true } }, capacity: true, courseId: true, subjectId: true, oneOnOneStudentId: true,
         enrollments: { select: { studentId: true } } } },
       attendances: { select: { studentId: true, status: true } },
     },
-    orderBy: { startAt: "asc" },
+    orderBy: [{ startAt: "asc" }, { id: "asc" }],
   });
   const packages = await prisma.coursePackage.findMany({ where: {
     status: "ACTIVE", validFrom: { lte: now },
@@ -63,6 +65,7 @@ export async function studentSchedulingOverview(studentIds: string[], now = new 
       }
     }
     result.set(studentId, {
+      lesson: lessonModeSummary(future, attended.at(-1), now),
       lastAttended: attended.at(-1)?.startAt.toISOString() ?? null,
       nextLesson: future[0]?.startAt.toISOString() ?? null,
       neverScheduled: own.length === 0 && missingSubjects.length > 0,

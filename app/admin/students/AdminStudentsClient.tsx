@@ -24,6 +24,7 @@ type StudentRow = {
   birthDate: string | null;
   grade: string | null;
   sourceName: string | null;
+  lessonBadge?: { mode: StudentScheduleSummary["lesson"]["mode"]; text: string; hint: string };
   typeName: string | null;
   note: string | null;
   createdAt: string;
@@ -31,8 +32,27 @@ type StudentRow = {
   currentMajor: string | null;
   coachingContent: string | null;
   unpaidCount: number;
-  schedule?: StudentScheduleSummary;
+  schedule?: Pick<StudentScheduleSummary, "lastAttended" | "nextLesson" | "needsScheduling" | "missingSubjects">;
 };
+
+function StudentSource({ student }: { student: StudentRow }) {
+  const badge = student.lessonBadge;
+  if (!badge) return <td>{student.sourceName ?? "-"}</td>;
+  const [background, color] = {
+    online: ["#dbeafe", "#1e40af"], offline: ["#dcfce7", "#166534"],
+    mixed: ["#fef3c7", "#92400e"], pending: ["#f1f5f9", "#475569"],
+  }[badge.mode];
+  return (
+    <td>
+      {student.sourceName}
+      <details style={{ marginTop: 4, maxWidth: 200 }}>
+        <summary title={badge.hint} style={{ cursor: "pointer", width: "fit-content", fontSize: 12, fontWeight: 600,
+          padding: "2px 8px", borderRadius: 10, background, color }}>{badge.text}</summary>
+        <small style={{ whiteSpace: "normal", color: "#475569" }}>{badge.hint}</small>
+      </details>
+    </td>
+  );
+}
 
 function sortStudents(rows: StudentRow[]) {
   return [...rows].sort((a, b) => {
@@ -393,7 +413,7 @@ export default function AdminStudentsClient({
                           : "-"}
                       </td>
                       <td>{s.grade ?? "-"}</td>
-                      <td>{s.sourceName ?? "-"}</td>
+                      <StudentSource student={s} />
                       <td>{s.typeName ?? "-"}</td>
                       <td>
                         {s.unpaidCount ? (
@@ -425,7 +445,7 @@ export default function AdminStudentsClient({
                     </>
                   ) : (
                     <>
-                      <td>{s.sourceName ?? "-"}</td>
+                      <StudentSource student={s} />
                       <td>
                         {s.schedule?.lastAttended
                           ? formatBusinessDateTime(

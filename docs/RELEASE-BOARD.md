@@ -1,5 +1,12 @@
 # RELEASE BOARD
 
+## 2026-12-15-r540
+
+- Release ID: `2026-12-15-r540`
+- Filter New Oriental students by lesson mode within the existing source. Show the campus and date behind each badge. Counts include all matching pages.
+- Keep explicit source and type filters in the partner view and preserve student searches across navigation. No schema or financial changes.
+- Verification: build, backend and full tests, isolated database cases and browser checks. See `docs/tasks/TASK-20261215-xdf-lesson-filter.md`. Rollback point: `5bed6b31`.
+
 ## 2026-12-08-r539
 
 - Release ID: `2026-12-08-r539`
