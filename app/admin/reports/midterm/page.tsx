@@ -1,4 +1,7 @@
-﻿import { requireAdmin } from "@/lib/auth";
+﻿import ReportActionForm from "@/app/admin/_components/FinalReportAssignmentForm";
+import { ReportHandoff, ManualDeliveryCheck } from "@/app/admin/_components/ReportHandoff";
+import { emilyExports } from "@/lib/report-handoff";
+import { requireAdmin } from "@/lib/auth";
 import { getLang, t } from "@/lib/i18n";
 import {
   calculateMidtermSubjectProgress,
@@ -254,45 +257,47 @@ async function markForwardedAndLock(formData: FormData) {
   "use server";
   const user = await requireAdmin();
   const reportId = String(formData.get("reportId") ?? "").trim();
-  if (!reportId) redirect("/admin/reports/midterm?err=missing");
+  if (!reportId) return "/admin/reports/midterm?err=missing";
 
+  const approvalVersion = Number(formData.get("approvalVersion"));
+  if (formData.get("sentToParent") !== "yes" || !approvalVersion) return "/admin/reports/midterm?err=status";
   try {
-    await deliverApprovedLearningReport({ kind: "MIDTERM", reportId, actor: user, channel: "MANUAL" });
+    await deliverApprovedLearningReport({ kind: "MIDTERM", reportId, actor: user, approvalVersion, channel: "MANUAL" });
   } catch {
-    redirect("/admin/reports/midterm?err=status");
+    return "/admin/reports/midterm?err=status";
   }
 
   revalidatePath("/admin/reports/midterm");
   revalidatePath("/teacher/midterm-reports");
-  redirect("/admin/reports/midterm?ok=forwarded");
+  return "/admin/reports/midterm?ok=forwarded#report-" + encodeURIComponent(reportId);
 }
 
 async function approveMidtermReportForDelivery(formData: FormData) {
   "use server";
   const user = await requireAdmin();
   const reportId = String(formData.get("reportId") ?? "").trim();
-  if (!reportId) redirect("/admin/reports/midterm?err=missing");
+  if (!reportId) return "/admin/reports/midterm?err=missing";
   try {
-    await approveLearningReportForDelivery({ kind: "MIDTERM", reportId, actor: user });
+    await approveLearningReportForDelivery({ kind: "MIDTERM", reportId, actor: user, reviewedVersion: String(formData.get("reviewedVersion") ?? "") });
   } catch {
-    redirect("/admin/reports/midterm?err=status");
+    return "/admin/reports/midterm?err=status";
   }
   revalidatePath("/admin/reports/midterm");
-  redirect("/admin/reports/midterm?ok=approved");
+  return "/admin/reports/midterm?ok=approved#report-" + encodeURIComponent(reportId);
 }
 
 async function revokeMidtermReportDeliveryApproval(formData: FormData) {
   "use server";
   const user = await requireAdmin();
   const reportId = String(formData.get("reportId") ?? "").trim();
-  if (!reportId) redirect("/admin/reports/midterm?err=missing");
+  if (!reportId) return "/admin/reports/midterm?err=missing";
   try {
     await revokeLearningReportDeliveryApproval({ kind: "MIDTERM", reportId, actor: user });
   } catch {
-    redirect("/admin/reports/midterm?err=status");
+    return "/admin/reports/midterm?err=status";
   }
   revalidatePath("/admin/reports/midterm");
-  redirect("/admin/reports/midterm?ok=approval-revoked");
+  return "/admin/reports/midterm?ok=approval-revoked#report-" + encodeURIComponent(reportId);
 }
 
 async function archiveMidtermReport(formData: FormData) {
@@ -378,6 +383,9 @@ export default async function AdminMidtermReportCenterPage({
     if (view === "exempt") return r.status === "EXEMPT";
     return true;
   });
+  const exportsByReport = await emilyExports("MIDTERM", filteredReports.filter(r =>
+    !r.archivedAt && r.status === "SUBMITTED" && !readForwardMeta(r.reportJson).locked &&
+    learningReportDeliveryApproval(r.reportJson).approvedAt).map(r => r.id));
   const activeCount = reports.filter((r) => !r.archivedAt).length;
   const exemptCount = reports.filter((r) => !r.archivedAt && r.status === "EXEMPT").length;
   const archivedCount = reports.filter((r) => Boolean(r.archivedAt)).length;
@@ -461,7 +469,7 @@ export default async function AdminMidtermReportCenterPage({
         </div>
       ) : ok === "approved" ? (
         <div style={{ background: "#ecfdf3", border: "1px solid #34d399", borderRadius: 8, padding: "6px 8px", marginBottom: 10 }}>
-          {t(lang, "Confirmed for Emily to send.", "已确认可由 Emily 发送，将进入学习报告待办。")}
+          {t(lang, "Approved for Emily to send. No further action needed from you.", "已确认可由 Emily 发送，将进入学习报告待办。")}
         </div>
       ) : ok === "approval-revoked" ? (
         <div style={{ background: "#fffbeb", border: "1px solid #f59e0b", borderRadius: 8, padding: "6px 8px", marginBottom: 10 }}>
@@ -679,7 +687,7 @@ export default async function AdminMidtermReportCenterPage({
                 const forwardMeta = readForwardMeta(r.reportJson);
                 const deliveryApproval = learningReportDeliveryApproval(r.reportJson);
                 return (
-                  <tr key={r.id} style={{ borderTop: "1px solid #dbeafe" }}>
+                  <tr key={r.id} id={"report-" + r.id} style={{ borderTop: "1px solid #dbeafe", scrollMarginTop: 80 }}>
                     <td style={{ padding: 6, fontWeight: 700 }}>{r.student.name}</td>
                     <td style={{ padding: 6 }}>{r.teacher.name}</td>
                     <td style={{ padding: 6 }}>{r.course.name}{r.subject ? ` / ${r.subject.name}` : ""}</td>
@@ -704,11 +712,10 @@ export default async function AdminMidtermReportCenterPage({
                           {r.archivedByUser?.name ? ` (${r.archivedByUser.name})` : ""}
                         </div>
                       ) : null}
-                      {deliveryApproval.approvedAt && !forwardMeta.locked ? (
-                        <div style={{ color: "#166534", fontSize: 12, marginTop: 4 }}>
-                          {t(lang, "Approved for Emily to send", "已确认可由 Emily 发送")}: {formatBusinessDateTime(new Date(deliveryApproval.approvedAt))} ({deliveryApproval.approvedByName || "-"})
-                        </div>
-                      ) : null}
+                      {!r.archivedAt && r.status === "SUBMITTED" && deliveryApproval.approvedAt && !forwardMeta.locked && (
+                        <ReportHandoff kind="MIDTERM" lang={lang} assignedAt={r.assignedAt}
+                          approval={deliveryApproval} exportedAt={exportsByReport.get(r.id)} />
+                      )}
                     </td>
                     <td style={{ padding: 6 }}>
                       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -721,25 +728,29 @@ export default async function AdminMidtermReportCenterPage({
                         ) : null}
                         {forwardMeta.locked ? (
                           <span style={{ color: "#1d4ed8", fontSize: 12 }}>
-                            {t(lang, "Forwarded", "已转发")}: {forwardMeta.forwardedAt ? formatBusinessDateTime(new Date(forwardMeta.forwardedAt)) : "-"} ({forwardMeta.forwardedByName || "-"})
+                            {t(lang, "Delivery recorded", "已登记发送给家长")}: {forwardMeta.forwardedAt ? formatBusinessDateTime(new Date(forwardMeta.forwardedAt)) : "-"} ({forwardMeta.forwardedByName || "-"})
                           </span>
-                        ) : r.status === "SUBMITTED" && deliveryApproval.approvedAt ? (
-                          <form action={markForwardedAndLock}>
+                        ) : !r.archivedAt && r.status === "SUBMITTED" && deliveryApproval.approvedAt ? (
+                          <details><summary style={{cursor:"pointer"}}>{t(lang,"Already sent outside the system? Record delivery manually","已自行发送给家长？手动补登记")}</summary>
+                          <ReportActionForm midterm returnTo="/admin/reports/midterm" lang={lang} pendingLabel={t(lang,"Saving…","保存中…")} action={markForwardedAndLock}>
+                            <ManualDeliveryCheck lang={lang} approvedAt={deliveryApproval.approvedAt} />
                             <input type="hidden" name="reportId" value={r.id} />
-                            <button type="submit">{t(lang, "Mark manually delivered", "管理端标记已交付")}</button>
-                          </form>
+                            <button type="submit">{t(lang, "Record delivered", "记录已交付")}</button>
+                          </ReportActionForm></details>
                         ) : null}
                         {!r.archivedAt && r.status === "SUBMITTED" && !forwardMeta.locked && !deliveryApproval.approvedAt ? (
-                          <form action={approveMidtermReportForDelivery}>
+                          <ReportActionForm midterm returnTo="/admin/reports/midterm" lang={lang} pendingLabel={t(lang,"Saving…","保存中…")} action={approveMidtermReportForDelivery}>
                             <input type="hidden" name="reportId" value={r.id} />
-                            <button type="submit">{t(lang, "Confirm for Emily to send", "确认可由 Emily 发送")}</button>
-                          </form>
+                            <input type="hidden" name="reviewedVersion" value={r.updatedAt.toISOString()} />
+                            <p>{t(lang, "Review the parent version first. Emily will send the report separately.", "请先核对家长版，确认可由 Emily 发送。家长不会自动收到报告。")}</p>
+                            <button type="submit">{t(lang, "Approve for Emily to send", "审核通过并交给 Emily 发送")}</button>
+                          </ReportActionForm>
                         ) : null}
                         {!r.archivedAt && r.status === "SUBMITTED" && !forwardMeta.locked && deliveryApproval.approvedAt ? (
-                          <form action={revokeMidtermReportDeliveryApproval}>
+                          <ReportActionForm midterm returnTo="/admin/reports/midterm" lang={lang} pendingLabel={t(lang,"Saving…","保存中…")} action={revokeMidtermReportDeliveryApproval}>
                             <input type="hidden" name="reportId" value={r.id} />
                             <button type="submit">{t(lang, "Revoke sending approval", "撤回发送确认")}</button>
-                          </form>
+                          </ReportActionForm>
                         ) : null}
                         {!r.archivedAt && !forwardMeta.locked && r.status !== "EXEMPT" ? (
                           <form action={exemptMidtermReport} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>

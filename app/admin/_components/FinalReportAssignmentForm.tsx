@@ -22,7 +22,8 @@ function AssignmentFields({ children, style, failed, lang, pendingLabel }: {
 }
 
 /** Open the saved result as a document, bypassing the faulty action redirect. */
-export default function FinalReportAssignmentForm({ action, lang, children, style, returnTo, pendingLabel }: {
+export default function FinalReportAssignmentForm({ action, lang, children, style, returnTo, pendingLabel, midterm = false }: {
+  midterm?: boolean;
   action: (formData: FormData) => Promise<string>;
   returnTo?: string;
   pendingLabel?: string;
@@ -41,7 +42,7 @@ export default function FinalReportAssignmentForm({ action, lang, children, styl
       try {
         const result = await action(formData);
         const url = new URL(result, window.location.origin);
-        if (url.origin !== window.location.origin || url.pathname !== "/admin/reports/final") {
+        if (url.origin !== window.location.origin || url.pathname !== (midterm ? "/admin/reports/midterm" : "/admin/reports/final")) {
           throw new Error("Invalid assignment result location");
         }
         window.location.assign(url.href);

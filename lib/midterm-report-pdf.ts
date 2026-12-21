@@ -433,9 +433,17 @@ async function renderMidtermCards(draft: ReturnType<typeof parseReportDraft>, ov
   return finishCardReport(doc, completed, ZH.title);
 }
 
-export async function buildMidtermReportPdfResponse(id:string,lang:ReportPdfLang='BILINGUAL'){
+export async function buildMidtermReportPdfResponse(id:string,lang:ReportPdfLang='BILINGUAL',
+ actor?: { email: string; role: string; name?: string | null }){
+
  const report=await prisma.midtermReport.findUnique({where:{id},select:{id:true,status:true}});
  if(!report||report.status==='EXEMPT')return new Response('Report not found',{status:404});
  const {buildCurrentParentReportPdfResponse}=await import('./learning-report-parent-pdf');
- return buildCurrentParentReportPdfResponse('MIDTERM',id,lang);
+ const pdf = await buildCurrentParentReportPdfResponse('MIDTERM',id,lang);
+ if (actor && pdf.ok) {
+   const { logAudit } = await import("./audit-log");
+   await logAudit({ actor, module: "LEARNING_REPORT_DELIVERY", action: "EXPORT_MIDTERM_PDF",
+     entityType: "MidtermReport", entityId: id });
+ }
+ return pdf;
 }

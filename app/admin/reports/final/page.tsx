@@ -1,3 +1,5 @@
+import { ReportHandoff, ManualDeliveryCheck } from "@/app/admin/_components/ReportHandoff";
+import { emilyExports } from "@/lib/report-handoff";
 import FinalReportAssignmentForm from "@/app/admin/_components/FinalReportAssignmentForm";
 import crypto from "crypto";
 import type { Prisma } from "@prisma/client";
@@ -373,6 +375,7 @@ async function markFinalReportDelivered(formData: FormData): Promise<string> {
   "use server";
   const user = await requireAdmin();
   const reportId = String(formData.get("reportId") ?? "").trim();
+  if (formData.get("sentToParent") !== "yes") return finalDeskResultUrl(formData.get("_returnTo"), "err", "status");
   const deliveryChannel = parseDeliveryChannel(formData.get("deliveryChannel"));
   const deliveryNote = String(formData.get("deliveryNote") ?? "").trim();
   if (!reportId) return finalDeskResultUrl(formData.get("_returnTo"), "err", "missing");
@@ -386,8 +389,10 @@ async function markFinalReportDelivered(formData: FormData): Promise<string> {
   }
 
   if (row.status === "SUBMITTED") {
+    const approvalVersion = Number(formData.get("approvalVersion"));
+    if (!approvalVersion) return finalDeskResultUrl(formData.get("_returnTo"), "err", "status");
     try {
-      await deliverApprovedLearningReport({ kind: "FINAL", reportId, actor: user, channel: deliveryChannel || "WECHAT", note: deliveryNote });
+      await deliverApprovedLearningReport({ kind: "FINAL", reportId, actor: user, approvalVersion, channel: deliveryChannel || "WECHAT", note: deliveryNote });
     } catch {
       return finalDeskResultUrl(formData.get("_returnTo"), "err", "status");
     }
@@ -532,8 +537,9 @@ function phaseLabel(report: { status: string; archivedAt: Date | null; delivered
   if (report.status === "EXEMPT") return t(lang, "Exempt", "无需报告");
   if (report.deliveredAt) return t(lang, "Delivered", "已交付");
   if (report.status === "ASSIGNED") return t(lang, "Awaiting teacher submission", "待老师提交");
-  return report.status === "FORWARDED" || learningReportDeliveryApproval(report.reportJson).approvedAt
-    ? t(lang, "Ready for delivery", "待记录交付") : t(lang, "Awaiting review", "待审核");
+  if (report.status === "FORWARDED") return t(lang, "Delivery record pending", "待补交付记录");
+  return learningReportDeliveryApproval(report.reportJson).approvedAt
+    ? t(lang, "Approved for Emily · Awaiting confirmation", "已交给 Emily · 待确认发送") : t(lang, "Awaiting review", "待审核");
 }
 
 function DeskAction({ action, lang, params, children }: { action: (data: FormData) => Promise<string>; lang: Lang; params: FinalDeskParams; children: ReactNode }) {
@@ -581,7 +587,7 @@ export default async function AdminFinalReportCenterPage({ searchParams }: { sea
   const messages: Record<string, string> = {
     exists: t(lang, "This report is already submitted. Open its record to continue.", "该报告已经提交，请打开原记录继续处理。"),
     exempt: t(lang, "Marked as exempt from final report follow-up.", "已标记为无需结课报告。"),
-    approved: t(lang, "Approved for parent download.", "已审核通过，可以下载家长版。"),
+    approved: t(lang, "Approved for Emily to send. No further action needed from you.", "已确认可由 Emily 发送，你无需重复操作。"),
     "approval-revoked": t(lang, "Sending approval revoked.", "已撤回发送确认。"),
     delivered: t(lang, "Delivery record saved.", "已保存交付记录。"),
     "share-enabled": t(lang, "Share link is ready.", "分享链接已生成。"),
@@ -681,6 +687,8 @@ async function ReportDetail({ report, params, lang, origin }: { report: DeskRepo
   const lastExport = await prisma.auditLog.findFirst({ where: { module: "LEARNING_REPORT_DELIVERY", action: "EXPORT_FINAL_PDF", entityType: "FinalReport", entityId: report.id }, orderBy: { createdAt: "desc" }, select: { createdAt: true, actorName: true } });
   const draft = parseFinalReportDraft({ ...(report.reportJson && typeof report.reportJson === "object" ? report.reportJson : {}), recommendedNextStep: report.recommendation ?? (report.reportJson as any)?.recommendedNextStep });
   const meta = parseFinalReportMeta(report.reportJson), approval = learningReportDeliveryApproval(report.reportJson);
+  const pendingEmily = !report.archivedAt && !report.deliveredAt && report.status === "SUBMITTED" && !!approval.approvedAt;
+  const exportedAt = pendingEmily ? (await emilyExports("FINAL", [report.id])).get(report.id) : undefined;
   const canShare = report.status === "SUBMITTED" || report.status === "FORWARDED", activeShare = isShareActive(report);
   const shareHref = activeShare ? `${origin}/final-report/${encodeURIComponent(report.id)}?token=${encodeURIComponent(report.shareToken!)}` : "";
   const parentHref = `/admin/reports/final/${encodeURIComponent(report.id)}/parent-edition?returnTo=${encodeURIComponent(finalDeskUrl(params))}`;
@@ -703,13 +711,19 @@ async function ReportDetail({ report, params, lang, origin }: { report: DeskRepo
       {report.finalLevel || report.overallScore ? <p>{t(lang,"Final level / score","最终水平／分数")}: {report.finalLevel || "—"} / {report.overallScore?.toString() || "—"}</p> : null}
     </section>
     {canShare ? <section className="final-desk-panel"><h3>{t(lang,"Parent report & delivery","家长报告与交付")}</h3>
-      <div className="final-desk-actions"><a className="final-desk-primary" href={parentHref}>{t(lang,"Review parent bilingual report","核对家长双语报告")}</a>{(!finalReportNeedsAcademicReview(report) || approval.approvedAt) && <a href={finalReportNeedsAcademicReview(report) ? `/api/teacher/learning-reports/FINAL/${encodeURIComponent(report.id)}/parent-edition/pdf?lang=EN` : `/api/admin/final-reports/${encodeURIComponent(report.id)}/pdf`} target="_blank" rel="noreferrer">{finalReportNeedsAcademicReview(report) ? t(lang,"Download English PDF","下载英文 PDF") : t(lang,"Download PDF","下载 PDF")}</a>}</div>
-      {!report.archivedAt && !report.deliveredAt && report.status === "SUBMITTED" && !approval.approvedAt ? <div className="final-desk-step"><p>{t(lang,"Review the report and parent version before confirming it for delivery.","请先核对报告和家长版本，再确认可发送。")}</p><DeskAction action={approveFinalReportForDelivery} params={params} lang={lang}>{recordId}<input type="hidden" name="reviewedVersion" value={report.updatedAt.toISOString()} /><button>{t(lang,"Approve for parent download","审核通过，允许下载家长版")}</button></DeskAction></div> : null}
-      {!report.archivedAt && !report.deliveredAt && ((report.status === "SUBMITTED" && Boolean(approval.approvedAt)) || report.status === "FORWARDED") ? <div className="final-desk-step"><p>{t(lang,"Record delivery after the report has actually been sent to the parent.","实际发送给家长后，再记录交付结果。")}</p><DeskAction action={markFinalReportDelivered} params={params} lang={lang}>{recordId}
+      {pendingEmily && <ReportHandoff kind="FINAL" assignedAt={report.assignedAt} lang={lang} approval={approval} exportedAt={exportedAt} />}
+      <div className="final-desk-actions"><a className={pendingEmily || report.deliveredAt ? undefined : "final-desk-primary"} href={parentHref}>{t(lang,"Review parent bilingual report","核对家长双语报告")}</a>{(!finalReportNeedsAcademicReview(report) || approval.approvedAt) && <a href={finalReportNeedsAcademicReview(report) ? `/api/teacher/learning-reports/FINAL/${encodeURIComponent(report.id)}/parent-edition/pdf?lang=EN` : `/api/admin/final-reports/${encodeURIComponent(report.id)}/pdf`} target="_blank" rel="noreferrer">{finalReportNeedsAcademicReview(report) ? t(lang,"Download English PDF","下载英文 PDF") : t(lang,"Download PDF","下载 PDF")}</a>}</div>
+      {!report.archivedAt && !report.deliveredAt && report.status === "SUBMITTED" && !approval.approvedAt ? <div className="final-desk-step"><p>{t(lang,"Review the parent version first. Approval adds a task for Emily and allows parent PDF downloads. Emily sends the report separately.","请先核对家长版。审核通过后将允许下载家长版，并交给 Emily 跟进。家长不会自动收到报告。")}</p><DeskAction action={approveFinalReportForDelivery} params={params} lang={lang}>{recordId}<input type="hidden" name="reviewedVersion" value={report.updatedAt.toISOString()} /><button className="final-desk-primary">{t(lang,"Approve for Emily to send","审核通过并交给 Emily 发送")}</button></DeskAction></div> : null}
+      {pendingEmily || (!report.archivedAt && !report.deliveredAt && report.status === "FORWARDED") ? (
+        <details className="final-desk-step">
+          <summary style={{cursor:"pointer"}}>{t(lang,"Already sent outside the system? Record delivery manually","已自行发送给家长？手动补登记")}</summary>
+          <p>{t(lang,"This closes the delivery task. It does not send the report.", "登记后将结束待办。此操作不会发送报告。")}</p>
+          <DeskAction action={markFinalReportDelivered} params={params} lang={lang}>{recordId}
+            <ManualDeliveryCheck lang={lang} approvedAt={approval.approvedAt} />
         <label>{t(lang,"Channel","发送渠道")}<select name="deliveryChannel" defaultValue={report.deliveryChannel ?? "WECHAT"}>{FINAL_REPORT_DELIVERY_CHANNELS.map(channel => <option key={channel} value={channel}>{deliveryChannelLabel(lang,channel)}</option>)}</select></label>
         <label>{t(lang,"Note (optional)","备注（选填）")}<input name="deliveryNote" defaultValue={meta.deliveryNote} /></label><button>{t(lang,"Record delivered","记录已交付")}</button>
-      </DeskAction></div> : null}
-      {report.deliveredAt ? <p>{t(lang,"Delivered","已交付")}: {formatBusinessDateTime(report.deliveredAt)} · {report.deliveredByUser?.name || "—"} · {deliveryChannelLabel(lang,report.deliveryChannel || "")}{meta.deliveryNote ? ` · ${meta.deliveryNote}` : ""}</p> : null}
+      </DeskAction></details>) : null}
+      {report.deliveredAt ? <p style={{color:"#166534", fontWeight:700}}>{t(lang,"Delivery recorded","已登记发送给家长")}: {formatBusinessDateTime(report.deliveredAt)} · {report.deliveredByUser?.name || "—"} · {deliveryChannelLabel(lang,report.deliveryChannel || "")}{meta.deliveryNote ? ` · ${meta.deliveryNote}` : ""}</p> : null}
     </section> : null}
     <details className="final-desk-more"><summary>{t(lang,"More actions: share, exemption and archive","更多操作：分享、无需报告与归档")}</summary><div>
       {!report.archivedAt && canShare && (!finalReportNeedsAcademicReview(report) || approval.approvedAt) ? <section><h4>{t(lang,"Parent read-only share link","家长只读分享链接")}</h4>

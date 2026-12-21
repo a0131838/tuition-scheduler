@@ -123,11 +123,17 @@ export async function approveLearningReportForDelivery(input: {
   const now = input.now ?? new Date();
   return prisma.$transaction(async (tx) => {
     if (input.kind === "MIDTERM") {
-      const row = await tx.midtermReport.findUnique({ where: { id: input.reportId }, select: { id: true, status: true, archivedAt: true, reportJson: true } });
+      const row = await tx.midtermReport.findUnique({ where: { id: input.reportId }, select: { id: true, status: true, archivedAt: true, reportJson: true, updatedAt: true } });
       const meta = learningReportMeta(row?.reportJson);
       if (!row || row.status !== "SUBMITTED" || row.archivedAt || meta.lockedAfterForwarded) throw new Error("Report is not eligible for delivery approval");
+      if (input.reviewedVersion && row.updatedAt.toISOString() !== input.reviewedVersion) throw new Error("Refresh the changed report before approval");
+      if (isLearningReportApprovedForDelivery(row.reportJson)) return learningReportDeliveryApproval(row.reportJson);
       const reportJson = withApproval(row.reportJson, input.actor, now);
-      await tx.midtermReport.update({ where: { id: row.id }, data: { reportJson: reportJson as Prisma.InputJsonValue } });
+      const updated = await tx.midtermReport.updateMany({
+        where: { id: row.id, updatedAt: row.updatedAt, status: "SUBMITTED", archivedAt: null },
+        data: { reportJson: reportJson as Prisma.InputJsonValue },
+      });
+      if (updated.count !== 1) throw new Error("Report changed during approval");
       await tx.auditLog.create({ data: auditData(input.actor, "APPROVE_FOR_DELIVERY", "MidtermReport", row.id, { approvedAt: now.toISOString() }) });
       return learningReportDeliveryApproval(reportJson);
     }

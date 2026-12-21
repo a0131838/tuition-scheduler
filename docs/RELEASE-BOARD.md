@@ -1,5 +1,12 @@
 # RELEASE BOARD
 
+## 2026-12-21-r541
+
+- Release ID: `2026-12-21-r541`
+- Clarify approval for Emily, PDF export and recorded delivery on final and midterm reports. Separate manual delivery from approval.
+- Serve only current, approved report PDFs through the web reminder queue. Keep existing general report permissions and miniapp workflow.
+- Verification: production build, backend, full suite, isolated database tests, English, Chinese and bilingual browser checks. See `docs/tasks/TASK-20261221-report-handoff.md`. Rollback point: `011f2b19`.
+
 ## 2026-12-15-r540
 
 - Release ID: `2026-12-15-r540`

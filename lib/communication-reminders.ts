@@ -287,7 +287,7 @@ export async function listCommunicationReminders(now = new Date(), limit = 300) 
       dueAt, now, sourceHref: "/admin/reports/midterm", sourceLabel: "中期报告", copyZh: zh, copyEn: en,
       reportKind: isFill ? undefined : "MIDTERM", reportId: isFill ? undefined : report.id,
       reportPdfPath: isFill ? undefined : `/api/miniapp/staff/reminder-attention/reports/MIDTERM/${report.id}/pdf`,
-      reportAdminPdfPath: isFill ? undefined : `/api/admin/midterm-reports/${report.id}/pdf`,
+      reportAdminPdfPath: isFill ? undefined : `/api/admin/communication-reminders/report-pdf?key=${encodeURIComponent(learningReportDeliveryReminderKey("MIDTERM", report.id, approval.approvedAt as string))}`,
       reportDeliveryReady: !isFill, approvedByName: approval.approvedByName ?? undefined, approvedAt: approval.approvedAt ?? undefined,
     }));
   }
@@ -312,7 +312,7 @@ export async function listCommunicationReminders(now = new Date(), limit = 300) 
       dueAt, now, sourceHref: "/admin/reports/final", sourceLabel: "期末报告", copyZh: zh, copyEn: en,
       reportKind: isFill ? undefined : "FINAL", reportId: isFill ? undefined : report.id,
       reportPdfPath: isFill ? undefined : `/api/miniapp/staff/reminder-attention/reports/FINAL/${report.id}/pdf`,
-      reportAdminPdfPath: isFill ? undefined : `/api/admin/final-reports/${report.id}/pdf`,
+      reportAdminPdfPath: isFill ? undefined : `/api/admin/communication-reminders/report-pdf?key=${encodeURIComponent(learningReportDeliveryReminderKey("FINAL", report.id, approval.approvedAt as string))}`,
       reportDeliveryReady: !isFill, approvedByName: approval.approvedByName ?? undefined, approvedAt: approval.approvedAt ?? undefined,
     }));
   }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { canOpenHandoff } from "../lib/report-handoff";
 import {
   isLearningReportApprovedForDelivery,
   learningReportDeliveryApproval,
@@ -70,10 +71,27 @@ test("Jessika can approve or revoke Mid and Final delivery without giving Emily 
   const midterm = readFileSync("app/admin/reports/midterm/page.tsx", "utf8");
   const final = readFileSync("app/admin/reports/final/page.tsx", "utf8");
   assert.match(midterm, /确认可由 Emily 发送/);
-  assert.match(final, /审核通过，允许下载家长版/);
+  assert.match(final, /allows parent PDF downloads/);
   for (const source of [midterm, final]) {
+    assert.match(source, /Approve for Emily to send/);
+    assert.match(source, /审核通过并交给 Emily 发送/);
+    assert.match(source, /<ReportHandoff /);
+    assert.match(source, /formData.get\("sentToParent"\) !== "yes"/);
     assert.match(source, /撤回发送确认/);
     assert.match(source, /approveLearningReportForDelivery/);
     assert.match(source, /revokeLearningReportDeliveryApproval/);
+  }
+});
+
+test("report PDFs require an active approval for the exact reminder version", () => {
+  const version = Date.parse("2026-12-21T02:00:00Z");
+  const approval = { deliveryApprovedAt: new Date(version).toISOString() };
+  const row = { status: "SUBMITTED", archivedAt: null, reportJson: { _meta: approval } };
+  assert.equal(canOpenHandoff(row, version), true);
+  assert.equal(canOpenHandoff(row, version - 1), false);
+  for (const other of [null, { ...row, status: "ASSIGNED" }, { ...row, status: "FORWARDED" },
+    { ...row, archivedAt: new Date() }, { ...row, deliveredAt: new Date() },
+    { ...row, reportJson: {} }, { ...row, reportJson: { _meta: { ...approval, lockedAfterForwarded: true } } }]) {
+    assert.equal(canOpenHandoff(other, version), false);
   }
 });
