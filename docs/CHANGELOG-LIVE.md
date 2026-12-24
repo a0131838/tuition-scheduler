@@ -1,5 +1,12 @@
 # CHANGELOG LIVE
 
+## 2026-12-24-r542
+
+- Release ID: `2026-12-24-r542`
+- Encrypted incremental uploads with a verified append-only COS mirror, weekly isolated cloud restores and full fallback. Keep daily database dumps and original cloud archives.
+- Separate capacity reminders from backup failures, fix threshold display and estimate time to allowance after sampling.
+- Verification: build, backend, Python operations tests and a full isolated COS attachment restore. See `docs/tasks/TASK-20261224-upload-vault.md`. Rollback point: `42623b16`.
+
 ## 2026-12-21-r541
 
 - Release ID: `2026-12-21-r541`

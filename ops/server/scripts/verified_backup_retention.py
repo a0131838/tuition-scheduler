@@ -131,6 +131,37 @@ def verify_current(path, cloud):
     print('Cloud copy verified: ' + path.name, flush=True)
 
 
+def merge_incremental(result, state_dir, cloud):
+    state = state_dir / 'incremental.json'
+    if not (state_dir / 'vault-enabled').is_file():
+        return
+    record = json.loads(state.read_text())
+    objects = record['objects']
+    path = cloud.prefix + 'uploads-v2/repo/'
+    remote = {i['Key']: i for i in cloud.listing()}
+    required = [path+'config', path+'snapshots/'+record['snapshot']]
+    if not all(k in objects for k in required) or not all(
+        k.startswith(path) and matches_cloud(remote.get(k, {}), size, digest)
+        for k, (size, digest) in objects.items()
+    ):
+        raise RuntimeError('COS incremental inventory missing or changed')
+    result['incrementalAt'] = record['started']
+    result['latest']['uploads'] = max(record['started'], result['latest']['uploads'])
+
+
+def sample_growth(result, previous):
+    now = result['verifiedAt']
+    # Treat large one-off imports separately. Only estimate after two complete days.
+    samples = [s for s in previous.get('capacitySamples', []) if 0 <= now-s[0] <= 8*86400]
+    if not samples or now-samples[-1][0] >= 20*3600:
+        samples.append([now,result['cloudBytes']])
+    result['capacitySamples'] = samples
+    rates = [(b[1]-a[1])*86400/(b[0]-a[0]) for a,b in zip(samples,samples[1:])]
+    if len(rates) >= 2:
+        import statistics
+        result['dailyGrowth'] = statistics.median(rates)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--apply', action='store_true')
@@ -142,10 +173,17 @@ def main():
     if args.check_file:
         verify_current(args.check_file, Cloud())
         return
-    result = reconcile(Path(args.directory), Cloud(), args.keep, args.upload_missing, args.apply)
+    cloud = Cloud()
+    result = reconcile(Path(args.directory), cloud, args.keep, args.upload_missing, args.apply)
     state_dir = Path(os.getenv('BACKUP_STATE_DIR', str(Path(args.directory) / '.health')))
     state_dir.mkdir(parents=True, exist_ok=True)
     out = state_dir / 'verified.json'
+    merge_incremental(result, state_dir, cloud)
+    try:
+        previous = json.loads(out.read_text())
+    except (OSError, ValueError):
+        previous = {}
+    sample_growth(result, previous)
     tmp = state_dir / 'verified.json.tmp'
     tmp.write_text(json.dumps(result))
     tmp.replace(out)
