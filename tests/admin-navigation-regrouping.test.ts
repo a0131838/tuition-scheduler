@@ -1,3 +1,4 @@
+import { isRenewalReviewer, trackingPath } from "../lib/tutor-contracts/tracking";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
@@ -9,7 +10,7 @@ import { adminRoomReservationsPath, canManageAdminRoomReservations } from "../li
 // Evaluate the actual menu declarations without loading auth or a database.
 const layout = fs.readFileSync("app/admin/layout.tsx", "utf8");
 const declarations = layout.slice(layout.indexOf("  const roomReservationItems ="), layout.indexOf("  // Regroup only"));
-const evaluate = new Function("t", "lang", "user", "employeeProfile", "showManagerConsole", "canSeeCare", "canSeeHr", "canSeeSharedDocs", "approvalInboxLabel", "isOperationsAdminPathAllowed", "canBookRooms", "adminRoomReservationsPath",
+const evaluate = new Function("t", "lang", "user", "employeeProfile", "showManagerConsole", "canSeeCare", "canSeeHr", "canSeeSharedDocs", "approvalInboxLabel", "isOperationsAdminPathAllowed", "canBookRooms", "adminRoomReservationsPath", "isRenewalReviewer", "trackingPath",
   ts.transpileModule(declarations + "\nreturn { adminNavGroups, operationsAdminNavGroups, financeNavGroups, resourceNavGroups };", { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText);
 const translate = (lang: string, en: string, zh: string) => lang === "ZH" ? zh : lang === "EN" ? en : `${en} / ${zh}`;
 const links = (groups: AdminNavGroup[]) => groups.flatMap(g => g.items);
@@ -19,7 +20,7 @@ for (const lang of ["ZH", "EN", "BILINGUAL"] as const) {
     for (const extended of [false, true]) {
       test(`${role}, ${lang}, extended=${extended}: regrouping preserves every permitted destination and translation`, () => {
         const user = { role, isObserver: false, operationsAdmin: role === "OPS", workspaces: extended ? ["CARE", "CS", "SALES"] : [] };
-        const menus = evaluate(translate, lang, user, extended, extended, extended, extended, extended, translate(lang, "Approvals", "审批"), isOperationsAdminPathAllowed, canManageAdminRoomReservations(user, false), adminRoomReservationsPath);
+        const menus = evaluate(translate, lang, user, extended, extended, extended, extended, extended, translate(lang, "Approvals", "审批"), isOperationsAdminPathAllowed, canManageAdminRoomReservations(user, false), adminRoomReservationsPath, isRenewalReviewer, trackingPath);
         const before: AdminNavGroup[] = menus[role === "OPS" ? "operationsAdminNavGroups" : role === "FINANCE" ? "financeNavGroups" : role === "CS" || role === "SALES" ? "resourceNavGroups" : "adminNavGroups"];
         const after = reorganizeAdminNavigation(before, lang);
         assert.deepEqual(new Set(links(after).map(x => x.href)), new Set(links(before).map(x => x.href)));
@@ -68,4 +69,13 @@ test("query-specific workspaces only highlight their matching link", () => {
   assert.equal(activeAdminNavHref(groups, "/admin/leads/123", "workspace=sales"), "/admin/leads");
   const scoped = [{ title: "Sales", items: [{ href: "/admin?workspace=sales", label: "Sales" }] }];
   assert.equal(activeAdminNavHref(scoped, "/admin", "workspace=cs"), undefined);
+});
+
+test("Renewal tracking is limited to the designated finance login", () => {
+  const reviewer = { id: "515dc1c7-3960-4c26-953a-5a34743735fe", role: "FINANCE", isObserver: false };
+  for (const user of [reviewer, {...reviewer,id:"other"}, {...reviewer,isObserver:true}, {...reviewer,role:"ADMIN"}]) {
+    const menus = evaluate(translate, "EN", {...user,workspaces:[]}, false, false, false, false, false, "Approvals", isOperationsAdminPathAllowed, false, adminRoomReservationsPath, isRenewalReviewer, trackingPath);
+    const groups = reorganizeAdminNavigation(menus.financeNavGroups, "EN");
+    assert.equal(links(groups).some(item => item.href === trackingPath), user === reviewer);
+  }
 });

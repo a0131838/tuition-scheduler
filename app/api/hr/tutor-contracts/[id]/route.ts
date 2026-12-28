@@ -1,3 +1,4 @@
+import { canDownloadAsReviewer } from "@/lib/tutor-contracts/tracking";
 import { getCurrentUser } from "@/lib/auth";
 import { canManageHr } from "@/lib/hr-access";
 import { prisma } from "@/lib/prisma";
@@ -22,7 +23,7 @@ export async function GET(
     where: { id },
     select: contractDetailSelect,
   });
-  if (!row || (!canTutorRead(row, actor) && !(await canManageHr(actor))))
+  if (!row || (!canTutorRead(row, actor) && !canDownloadAsReviewer(actor, row.status) && !(await canManageHr(actor))))
     return new Response(null, { status: 404 });
   let bytes: Uint8Array;
   if (row.status === "COMPLETE") {

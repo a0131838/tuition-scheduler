@@ -35,6 +35,7 @@ export default async function TutorContractsPage({
     <main className={styles.shell}>
       <header>
         <Link href="/admin/hr">← HR Workspace / 人事工作台</Link>
+        <p><Link href="/admin/hr/tutor-contracts/tracking">Track renewals / 查看续签进度 →</Link></p>
         <h1>Tutor recontracting / 导师续签</h1>
         <p className={styles.lead}>
           Review subjects and contractual hourly fees, then publish the

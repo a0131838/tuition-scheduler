@@ -1,5 +1,12 @@
 # RELEASE BOARD
 
+## 2026-12-28-r543
+
+- Release ID: `2026-12-28-r543`
+- Add read-only tutor renewal tracking for the designated finance account and HR managers. Only completed agreements can be downloaded by the finance reviewer.
+- Verification: production build, 36 navigation and permission tests. Rollback point: `e89417d0`.
+- See `docs/tasks/TASK-20261228-renewal-tracking.md`.
+
 ## 2026-12-24-r542
 
 - Release ID: `2026-12-24-r542`

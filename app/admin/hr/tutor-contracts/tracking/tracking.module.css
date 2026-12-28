@@ -1,0 +1,8 @@
+.filters {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:10px}
+.filters a {border:1px solid #b6d1c9;border-radius:9px;background:white;color:#195448;padding:12px;display:flex;align-items:center;justify-content:space-between;text-decoration:none;gap:8px}
+.filters a:hover,.filters a[aria-current] {background:#135749;color:white}
+.filters b {font-size:22px}
+.search {display:flex;gap:8px;flex-wrap:wrap}
+.search input {flex:1;min-width:155px}
+.record {line-height:1.7;overflow-wrap:anywhere;border-top:1px solid #d6e2dc;padding:10px 0}
+.record summary,.record a {cursor:pointer;color:#126050;text-decoration:underline}

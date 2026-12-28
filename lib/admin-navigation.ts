@@ -33,7 +33,7 @@ function sectionFor(href: string) {
   if (["/admin/schedule", "/admin/room-reservations", "/admin/reports/monthly-schedule", "/admin/monthly-scheduling", "/admin/students", "/admin/teachers", "/admin/classes", "/admin/enrollments", "/admin/booking-links", "/admin/packages", "/admin/feedbacks", "/admin/manager/quality"].includes(path)) return "teaching";
   if (path === "/admin/tickets/sop") return "team";
   if (path.startsWith("/admin/tickets") || ["/admin/care", "/admin/school-applications", "/admin/communications", "/admin/communication-reminders", "/admin/renewals", "/admin/mobile", "/admin/miniapp-notifications"].includes(path)) return "service";
-  if (path.startsWith("/admin/finance") || path.startsWith("/admin/receipts-approvals") || ["/admin/reports/teacher-payroll", "/admin/reports/partner-settlement", "/admin/expense-claims", "/admin/hr/payslips"].includes(path)) return "finance";
+  if (path.startsWith("/admin/finance") || path.startsWith("/admin/receipts-approvals") || ["/admin/reports/teacher-payroll", "/admin/reports/partner-settlement", "/admin/expense-claims", "/admin/hr/payslips", "/admin/hr/tutor-contracts/tracking"].includes(path)) return "finance";
   if (path.startsWith("/admin/hr") || path.startsWith("/staff/hr") || path.startsWith("/training") || ["/admin/teacher-notices", "/admin/shared-docs"].includes(path)) return "team";
   return "tools";
 }

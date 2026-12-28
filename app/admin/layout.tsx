@@ -1,3 +1,4 @@
+import { isRenewalReviewer, trackingPath } from "@/lib/tutor-contracts/tracking";
 import WorkflowHelpClient from "./_components/WorkflowHelpClient";
 import { requireHrAreaUser } from "@/lib/hr-access";
 import { getCurrentUser, isManagerUser, requireAdminAreaUser } from "@/lib/auth";
@@ -89,6 +90,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const approvalInboxLabel = t(lang, "Approval Inbox", "审批提醒");
 
   const financeAllowedPath =
+    (pathname === trackingPath && isRenewalReviewer(user)) ||
     pathname === "/admin" ||
     pathname === "/admin/approvals" ||
     pathname === "/admin/finance/workbench" ||
@@ -305,6 +307,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           description: t(lang, "Track parent and partner billing exceptions.", "跟进家长和合作方账单异常。"),
           tone: "warning" as const,
         },
+        ...(isRenewalReviewer(user) ? [{ href: trackingPath, label: t(lang, "Tutor Recontracting", "导师续签跟进"), tone: "success" as const }] : []),
         { href: "/admin/receipts-approvals/queue", label: t(lang, "Receipt Queue", "收据审批队列"), tone: "warning" as const },
         { href: "/admin/expense-claims", label: t(lang, "Expense Claims", "报销审批"), tone: "warning" as const },
         ...(employeeProfile
