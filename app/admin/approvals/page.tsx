@@ -1,3 +1,4 @@
+import SopPending from "@/app/training/SopPending";
 import Link from "next/link";
 import { requireAdmin, getCurrentUser } from "@/lib/auth";
 import { getLang, t, type Lang } from "@/lib/i18n";
@@ -283,6 +284,7 @@ export default async function AdminApprovalsPage({
           {t(lang, "Approval work queues", "审批工作队列")}
         </div>
         <h1 style={{ margin: "6px 0 0" }}>{t(lang, "Approval Inbox", "审批提醒中心")}</h1>
+        <SopPending user={current}/>
         <div style={{ marginTop: 8, color: "#475569", maxWidth: 880, lineHeight: 1.5 }}>
           {t(
             lang,

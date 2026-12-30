@@ -1,3 +1,4 @@
+import {requireMaterialApproval,topicOf} from './sop-approval';
 import { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
 import { isOwnerManager, managerEmailsFromEnv, teacherLeadEmailsFromEnv } from './auth';
@@ -19,7 +20,7 @@ async function operator(tx: Prisma.TransactionClient, id: string, category = TEA
   const leadSet = new Set([...teacherLeadEmailsFromEnv(), ...leads.map(x => x.email.trim().toLowerCase())]);
   const manager = isOwnerManager(user) || ['ADMIN', 'TEACHER'].includes(user.role) && (managerSet.size ? managerSet.has(user.email.toLowerCase()) : user.role === 'ADMIN');
   const lead = (user.role === 'TEACHER' || (user.role === 'ADMIN' && !!user.teacherId)) && leadSet.has(user.email.toLowerCase());
-  const opsGrant = category === OPERATIONS_SOP_CATEGORY && !!(await tx.sopAuthorAccess.findUnique({where:{userId:id}}));
+  const opsGrant = user.role!=='STUDENT' && category === OPERATIONS_SOP_CATEGORY && !!(await tx.sopAuthorAccess.findUnique({where:{userId:id}}));
   if (category === OPERATIONS_SOP_CATEGORY ? !manager && !opsGrant : !manager && !lead) throw Error('Current material editing permission required / 当前无材料编辑权限');
   return user;
 }
@@ -83,7 +84,10 @@ export async function transitionTrainingMaterial(input: { actorId: string; id: s
   return prisma.$transaction(async tx => {
     const before = await lockedMaterial(tx, input.id, input.expectedUpdatedAt), actor = await operator(tx, input.actorId, before.category.name);
     const state = teacherTrainingMaterialState(before.audits.map(x => x.action), before.status === 'ARCHIVED');
-    if (!teacherTrainingMaterialTransitionAllowed({ state, decision: input.decision, owner: isOwnerManager(actor) })) throw Error('Training material transition is not allowed / 当前不能执行此材料操作');
+    const review=await tx.sopReview.findUnique({where:{key:'MATERIAL:'+before.id}});
+    if(review?.status==='WITHDRAWN') throw Error('Withdrawn / 此版本已下架');
+    const approver=input.decision!=='SUBMIT' && await requireMaterialApproval(tx,actor,topicOf(before.id,review?.topicKey));
+    if (!teacherTrainingMaterialTransitionAllowed({ state, decision: input.decision, approver })) throw Error('Training material transition is not allowed / 当前不能执行此材料操作');
     const note = (input.note || '').trim().slice(0, 500);
     if (input.decision === 'REVISION' && note.length < 10) throw Error('Revision instructions are required / 请填写至少10个字符的修改要求');
     const action = { SUBMIT: TRAINING_MATERIAL_ACTION.SUBMITTED, PUBLISH: TRAINING_MATERIAL_ACTION.PUBLISHED, REVISION: TRAINING_MATERIAL_ACTION.NEEDS_REVISION, ARCHIVE: TRAINING_MATERIAL_ACTION.ARCHIVED }[input.decision];
@@ -92,20 +96,21 @@ export async function transitionTrainingMaterial(input: { actorId: string; id: s
       updatedAt: at, ...(input.decision === 'ARCHIVE' ? { status: 'ARCHIVED', archivedAt: at, archivedByEmail: actor.email } : {}),
     } });
     if (input.decision === 'PUBLISH') {
-      const ownReview=await tx.sopReview.findUnique({where:{key:'MATERIAL:'+row.id}});
+      const ownReview=review;
       if(ownReview?.topicKey){
         const older=await tx.sopReview.findMany({where:{topicKey:ownReview.topicKey,status:{not:'WITHDRAWN'},key:{not:'MATERIAL:'+row.id}}});
         for(const old of older){
           if(!old.key.startsWith('MATERIAL:')) continue;
           const prior=await tx.sharedDocument.findFirst({where:{id:old.key.slice(9),categoryId:before.categoryId,status:'ACTIVE'},include:{audits:{orderBy:[{createdAt:'desc'},{id:'desc'}]}}});
           if(!prior||teacherTrainingMaterialState(prior.audits.map(a=>a.action))!=='PUBLISHED') continue;
+          if(prior.createdAt>before.createdAt)throw Error('A newer version is already published. Create a new draft. / 已发布更新版本，请另建新版');
           const archived=await tx.sharedDocument.update({where:{id:prior.id},data:{status:'ARCHIVED',archivedAt:at,archivedByEmail:actor.email}});
           await tx.sopReview.update({where:{key:old.key},data:{status:'WITHDRAWN',replacementKey:'MATERIAL:'+row.id,note:'Replaced by '+row.title}});
           await audit(tx,actor,prior.id,TRAINING_MATERIAL_ACTION.ARCHIVED,'Replaced by '+row.id,prior,archived,at);
         }
       }
       const {nextMonthlyReview}=await import('./sop-governance'); const next=nextMonthlyReview(at);
-      await tx.sopReview.upsert({where:{key:'MATERIAL:'+row.id},create:{key:'MATERIAL:'+row.id,ownerName:actor.name,status:'CURRENT',sourceHash:row.updatedAt.toISOString(),reviewedAt:at,nextReviewAt:next},update:{status:'CURRENT',sourceHash:row.updatedAt.toISOString(),reviewedAt:at,nextReviewAt:next}});
+      await tx.sopReview.upsert({where:{key:'MATERIAL:'+row.id},create:{key:'MATERIAL:'+row.id,ownerName:(await tx.user.findUnique({where:{id:before.uploadedByUserId},select:{name:true}}))?.name||actor.name,status:'CURRENT',sourceHash:row.updatedAt.toISOString(),reviewedAt:at,nextReviewAt:next},update:{status:'CURRENT',sourceHash:row.updatedAt.toISOString(),reviewedAt:at,nextReviewAt:next}});
     }
     if (input.decision === 'ARCHIVE') await tx.sopReview.updateMany({where:{key:'MATERIAL:'+row.id},data:{status:'WITHDRAWN'}});
     await audit(tx, actor, row.id, action, note, before, row, at);

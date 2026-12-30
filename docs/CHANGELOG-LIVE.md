@@ -1,5 +1,12 @@
 # CHANGELOG LIVE
 
+## 2026-12-30-r544
+
+- Release ID: `2026-12-30-r544`
+- Delegated approvals for operational and teacher uploads, topic reservations, approval reminders, governed file access and updated bilingual guide.
+- Build, isolated browser workflow and 899 passing tests. No changes to submitted materials. Rollback point `2dd9854a`.
+- See `docs/tasks/TASK-20261230-sop-approval.md`.
+
 ## 2026-12-28-r543
 
 - Release ID: `2026-12-28-r543`

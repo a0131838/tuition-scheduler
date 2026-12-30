@@ -1,3 +1,4 @@
+import { TRAINING_CATEGORIES } from '@/lib/teacher-training-materials';
 import { prisma } from '@/lib/prisma';
 import { getLang, t } from '@/lib/i18n';
 import { canAccessSharedDocs, ensureDefaultDocumentCategories, toSharedDocCategoryFolderName } from '@/lib/shared-docs';
@@ -56,7 +57,7 @@ async function uploadDocumentAction(formData: FormData) {
   if (!(file instanceof File) || !file.size) redirect('/admin/shared-docs?err=file-required');
 
   const category = await prisma.documentCategory.findFirst({ where: { id: categoryId, isActive: true } });
-  if (!category) redirect('/admin/shared-docs?err=category-not-found');
+  if (!category || TRAINING_CATEGORIES.includes(category.name)) redirect('/admin/shared-docs?err=category-not-found');
 
   let stored: {
     relativePath: string;
@@ -114,7 +115,7 @@ async function updateDocumentStatusAction(formData: FormData) {
     redirect('/admin/shared-docs?err=invalid-operation');
   }
 
-  const row = await prisma.sharedDocument.findUnique({ where: { id }, select: { id: true, status: true } });
+  const row = await prisma.sharedDocument.findUnique({ where: { id,category:{name:{notIn:TRAINING_CATEGORIES}} }, select: { id: true, status: true } });
   if (!row) redirect('/admin/shared-docs?err=not-found');
   if (row.status === nextStatus) redirect('/admin/shared-docs?err=status-unchanged');
 
@@ -148,7 +149,7 @@ async function deleteDocumentAction(formData: FormData) {
   if (!id) redirect('/admin/shared-docs?err=invalid-operation');
 
   const row = await prisma.sharedDocument.findUnique({
-    where: { id },
+    where: { id,category:{name:{notIn:TRAINING_CATEGORIES}} },
     select: {
       id: true,
       title: true,
@@ -220,9 +221,9 @@ export default async function SharedDocsPage({
   }
 
   const [categories, docs] = await Promise.all([
-    prisma.documentCategory.findMany({ where: { isActive: true }, orderBy: { name: 'asc' } }),
+    prisma.documentCategory.findMany({ where: { isActive: true,name:{notIn:TRAINING_CATEGORIES} }, orderBy: { name: 'asc' } }),
     prisma.sharedDocument.findMany({
-      where,
+      where: {...where,category:{name:{notIn:TRAINING_CATEGORIES}}},
       include: {
         category: true,
         uploader: { select: { name: true, email: true } },

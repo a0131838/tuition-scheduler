@@ -24,13 +24,13 @@ test("teacher lead can review teacher training only", () => {
   assert.equal(trainingTargetRoleAllowed({ manager: true, teacherLead: false, targetRole: "FINANCE" }), true);
 });
 
-test("teacher material workflow keeps publication owner-only", () => {
+test("teacher material workflow keeps publication restricted to approvers", () => {
   assert.equal(teacherTrainingMaterialState([TRAINING_MATERIAL_ACTION.DRAFT]), "DRAFT");
   assert.equal(teacherTrainingMaterialState([TRAINING_MATERIAL_ACTION.SUBMITTED, TRAINING_MATERIAL_ACTION.DRAFT]), "SUBMITTED");
-  assert.equal(teacherTrainingMaterialTransitionAllowed({ state: "DRAFT", decision: "SUBMIT", owner: false }), true);
-  assert.equal(teacherTrainingMaterialTransitionAllowed({ state: "SUBMITTED", decision: "PUBLISH", owner: false }), false);
-  assert.equal(teacherTrainingMaterialTransitionAllowed({ state: "SUBMITTED", decision: "PUBLISH", owner: true }), true);
-  assert.equal(teacherTrainingMaterialTransitionAllowed({ state: "PUBLISHED", decision: "ARCHIVE", owner: false }), false);
+  assert.equal(teacherTrainingMaterialTransitionAllowed({ state: "DRAFT", decision: "SUBMIT", approver: false }), true);
+  assert.equal(teacherTrainingMaterialTransitionAllowed({ state: "SUBMITTED", decision: "PUBLISH", approver: false }), false);
+  assert.equal(teacherTrainingMaterialTransitionAllowed({ state: "SUBMITTED", decision: "PUBLISH", approver: true }), true);
+  assert.equal(teacherTrainingMaterialTransitionAllowed({ state: "PUBLISHED", decision: "ARCHIVE", approver: false }), false);
 });
 
 test("an updated teacher training draft returns to draft state", () => {

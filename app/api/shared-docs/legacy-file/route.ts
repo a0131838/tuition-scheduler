@@ -1,7 +1,7 @@
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { BUSINESS_UPLOAD_PREFIX, resolveStoredBusinessFilePath } from '@/lib/business-file-storage';
-import { TEACHER_TRAINING_CATEGORY } from '@/lib/teacher-training-materials';
+import { TRAINING_CATEGORIES } from '@/lib/teacher-training-materials';
 import { GET as sharedFile } from '../[id]/file/route';
 import { GET as trainingFile } from '@/app/api/training/materials/[id]/file/route';
 
@@ -23,6 +23,6 @@ export async function GET(req: Request) {
   // Unknown or multiply-owned history cannot acquire permissions by guessing.
   if (matches.length !== 1) return new Response('Not Found', { status: 404 });
   const row = matches[0];
-  const handler = row.category.name === TEACHER_TRAINING_CATEGORY ? trainingFile : sharedFile;
+  const handler = TRAINING_CATEGORIES.includes(row.category.name) ? trainingFile : sharedFile;
   return handler(req, { params: Promise.resolve({ id: row.id }) });
 }

@@ -1,3 +1,4 @@
+import SopPending from "@/app/training/SopPending";
 import Link from "next/link";
 import { getCurrentUser, isManagerUser, isTeacherLeadUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -33,6 +34,7 @@ export default async function TrainingPage() {
       <div style={{ ...card, background: "linear-gradient(135deg,#ecfdf5,#eff6ff)", marginBottom: 18 }}>
         <div style={{ color: "#0f766e", fontWeight: 800, fontSize: 12 }}>SGT TRAINING CENTER / 员工培训中心</div>
         <h1 style={{ margin: "8px 0" }}>{moduleText("Required Training for My Roles", "我的岗位必修")}</h1>
+        <SopPending user={user}/>
         <p>{moduleText("Completion standard: read the current SOP → score at least 80% → practise with training data → manager sign-off.", "完成标准：阅读当前 SOP → 测验 80 分以上 → 培训数据实操 → 主管验收。")}</p>
         <p style={{ color: "#475569" }}>{moduleText("Current training roles", "当前培训岗位")}：{trainingRoles.join(" / ") || moduleText("No staff training role", "无员工培训岗位")}（{moduleText("the primary role is included automatically; managers assign additional training roles", "主角色自动包含，附加岗位由管理者分配")}）</p>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>

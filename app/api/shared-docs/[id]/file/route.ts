@@ -5,7 +5,7 @@ import { activeTeacherNoticeAttachments, getAllTeacherNotices } from '@/lib/teac
 import { signSharedDocS3DownloadUrl } from '@/lib/shared-doc-storage';
 import { buildStoredBusinessFileResponse, BUSINESS_UPLOAD_PREFIX } from '@/lib/business-file-storage';
 import path from 'path';
-import { canReadTeacherTrainingMaterial, TEACHER_TRAINING_CATEGORY } from '@/lib/teacher-training-materials';
+import { TRAINING_CATEGORIES } from '@/lib/teacher-training-materials';
 
 export const runtime = 'nodejs';
 
@@ -34,7 +34,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     },
   });
   if (!row) return new Response('Not Found', { status: 404 });
-  if (row.category.name === TEACHER_TRAINING_CATEGORY && !(await canReadTeacherTrainingMaterial(user, id))) return new Response('Forbidden', { status: 403 });
+  if (TRAINING_CATEGORIES.includes(row.category.name)) return Response.redirect(new URL('/api/training/materials/'+encodeURIComponent(id)+'/file'+new URL(req.url).search,req.url),303);
   if (canAccessNoticeAttachment && row.status !== 'ACTIVE') return new Response('Not Found', { status: 404 });
 
   const url = new URL(req.url);

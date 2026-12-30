@@ -38,10 +38,10 @@ export function teacherTrainingMaterialState(actions: readonly string[], archive
 export function teacherTrainingMaterialTransitionAllowed(input: {
   state: TeacherTrainingMaterialState;
   decision: TeacherTrainingMaterialDecision;
-  owner: boolean;
+  approver: boolean;
 }) {
   if (input.decision === "SUBMIT") return input.state === "DRAFT" || input.state === "NEEDS_REVISION";
-  if (!input.owner) return false;
+  if (!input.approver) return false;
   if (input.decision === "PUBLISH" || input.decision === "REVISION") return input.state === "SUBMITTED";
   return input.decision === "ARCHIVE" && input.state === "PUBLISHED";
 }
@@ -49,10 +49,6 @@ export function teacherTrainingMaterialTransitionAllowed(input: {
 export async function isTeacherTrainingMaterialOperator(user: TrainingMaterialUser | null | undefined) {
   if (!user) return false;
   return isOwnerManager(user) || (await isManagerUser(user)) || (await isTeacherLeadUser(user));
-}
-
-export function isTeacherTrainingMaterialPublisher(user: TrainingMaterialUser | null | undefined) {
-  return isOwnerManager(user);
 }
 
 export async function getTeacherTrainingMaterials(user: TrainingMaterialUser, category = TEACHER_TRAINING_CATEGORY) {
@@ -64,7 +60,7 @@ export async function getTeacherTrainingMaterials(user: TrainingMaterialUser, ca
     include: {
       uploader: { select: { name: true, email: true } },
       audits: {
-        orderBy: { createdAt: "desc" },
+        orderBy: [{createdAt:"desc"},{id:"desc"}],
         select: { action: true, note: true, createdAt: true, actor: { select: { name: true } } },
       },
     },
@@ -88,7 +84,7 @@ export async function canReadTeacherTrainingMaterial(user: TrainingMaterialUser,
     select: {
       status: true,
       category: {select:{name:true}},
-      audits: { orderBy: { createdAt: "desc" }, select: { action: true } },
+      audits: { orderBy: [{createdAt:"desc"},{id:"desc"}], select: { action: true } },
     },
   });
   if (!document) return false;
