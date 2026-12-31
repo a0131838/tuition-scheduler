@@ -1,3 +1,4 @@
+import {closeDeletedNotices} from './reschedule-reconciliation';
 import {Prisma} from '@prisma/client';
 import {prisma} from './prisma';
 import type {SchedulingHistoryActor} from './scheduling-change-history';
@@ -20,6 +21,7 @@ export async function deleteEmptySessionInTransaction(tx:Prisma.TransactionClien
   )throw new SessionDeletionBlocked();
   const before={startAt:row.startAt.toISOString(),endAt:row.endAt.toISOString(),teacherName:row.teacher?.name??row.class.teacher.name,studentName:row.student?.name??null,campusName:row.class.campus.name,roomName:row.class.room?.name??null};
   await tx.auditLog.create({data:{actorEmail:input.actor.email,actorName:input.actor.name,actorRole:input.actor.role,module:'SCHEDULING',action:'SESSION_DELETED',entityType:'Session',entityId:row.id,meta:JSON.parse(JSON.stringify({version:1,classId:row.classId,source:'WEB',scope:'single',reason:'Removed unused future session / 删除未发生业务的未来课次',before,sourceSnapshot:row}))}});
+  await closeDeletedNotices(tx,row.id,input.actor);
   await tx.session.delete({where:{id:row.id}});
   return {ok:true};
 }

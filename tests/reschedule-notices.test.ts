@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { prisma } from "../lib/prisma";
 import { attachRescheduleEvidence, getRescheduleInbox, noticeTiming, RESCHEDULE_NOTICE_PREFIX, updateSessionTimeWithNotice } from "../lib/reschedule-notices";
-import { updateParentCommunicationTask } from "../lib/parent-communication-center";
+import {deleteEmptySessionInTransaction,deleteEmptySession} from "../lib/session-deletion";
+import {reconcileNotices} from "../lib/reschedule-reconciliation";
+import { listParentCommunicationTasks, updateParentCommunicationTask } from "../lib/parent-communication-center";
 
 test("reminder thresholds, near-class telephone follow-up and an already-started class are distinct", () => {
   const createdAt = new Date("2026-11-09T04:00:00Z");
@@ -114,6 +116,63 @@ test("isolated schedule transaction creates one task per household, restricts ha
     assert.equal((await prisma.session.findUniqueOrThrow({ where: { id: session.id } })).startAt.toISOString(), interval(120).startAt.toISOString());
     assert.equal(await prisma.parentCommunicationTask.count({ where: { sessionId: session.id } }), 3);
     assert.equal((await prisma.attendance.findUniqueOrThrow({ where: { sessionId_studentId: { sessionId: session.id, studentId: cancelled.id } } })).deductedMinutes, 0);
+
+    const createNotice=async(offset:number)=>{
+      const lesson=await prisma.session.create({data:{classId:cls.id,studentId:first.id,...interval(offset)}});
+      const changeTo=(from:number,to:number)=>prisma.$transaction(tx=>updateSessionTimeWithNotice(tx,{sessionId:lesson.id,before:interval(from),after:interval(to),actor:eva}));
+      const changed=await changeTo(offset,offset+1);
+      return {sessionId:lesson.id,actor:eva,noticeId:changed.noticeIds[0],changeTo};
+    };
+    const get=(id:string)=>prisma.parentCommunicationTask.findUniqueOrThrow({where:{id}});
+    const list=(status:string)=>listParentCommunicationTasks({status,kind:"COURSE_CHANGE",actorId:eva.id});
+    const internal=await createNotice(200);
+    await assert.rejects(prisma.$transaction(async tx=>{
+      await deleteEmptySessionInTransaction(tx,internal);throw Error("rollback delete");
+    }),/rollback delete/);
+    assert.equal((await get(internal.noticeId)).status,"READY_TO_SEND");
+    await deleteEmptySession(internal);
+    assert.equal((await get(internal.noticeId)).status,"INVALIDATED");
+    assert.equal((await list("OPEN")).tasks.some(r=>r.id===internal.noticeId),false);
+    assert.equal((await list("AUTO_CLOSED")).tasks.find(r=>r.id===internal.noticeId)?.rescheduleNotice?.canWaivePlanning,false);
+    await assert.rejects(act(eva,"waive_planning",{oldTimeNotCommunicated:true},internal.noticeId),/已自动失效/);
+    const delivered=await createNotice(300);
+    await attachRescheduleEvidence(await get(delivered.noticeId),eva.id,"test/receipt.jpg");
+    await act(eva,"manual_sent",{},delivered.noticeId);
+    await deleteEmptySession(delivered);
+    const check=(await list("EXCEPTIONS")).tasks.find(r=>r.id===delivered.noticeId);
+    assert.equal(check?.status,"NOTICE_REVIEW");
+    assert.equal(await prisma.parentCommunicationTask.count({where:{sessionId:delivered.sessionId,status:"INVALIDATED"}}),1);
+    assert.equal(check?.rescheduleNotice?.canWaivePlanning,false);
+    assert.equal(check?.evidenceUrl,"test/receipt.jpg");
+    await assert.rejects(act(eva,"copy",{},delivered.noticeId),/不是当前/);
+    await assert.rejects(act(emily,"resolve_exception",{note:"not my task"},delivered.noticeId),/请先接手/);
+    await act(eva,"resolve_exception",{note:"Verified cancellation by phone"},delivered.noticeId);
+    assert.equal((await get(delivered.noticeId)).status,"COMPLETED");
+    const reset=await createNotice(400);
+    assert.deepEqual((await reset.changeTo(401,400)).noticeIds,[]);
+    assert.equal((await get(reset.noticeId)).status,"SUPERSEDED");
+    const copied=await createNotice(500);
+    await act(eva,"copy",{},copied.noticeId);
+    assert.equal((await copied.changeTo(501,500)).noticeIds.length,1);
+    const confirmedLesson=await createNotice(540);
+    await attachRescheduleEvidence(await get(confirmedLesson.noticeId),eva.id,"test/confirmed.jpg");
+    await act(eva,"manual_sent",{},confirmedLesson.noticeId);
+    await act(eva,"parent_confirmed",{channel:"PHONE",note:"confirmed"},confirmedLesson.noticeId);
+    await deleteEmptySession(confirmedLesson);
+    assert.equal((await get(confirmedLesson.noticeId)).status,"COMPLETED");
+    assert.equal(await prisma.parentCommunicationTask.count({where:{sessionId:confirmedLesson.sessionId,status:"NOTICE_REVIEW"}}),1);
+    const past=await createNotice(-8000);
+    assert.equal((await list("TO_SEND")).tasks.some(r=>r.id===past.noticeId),false);
+    assert.equal((await list("EXCEPTIONS")).tasks.find(r=>r.id===past.noticeId)?.rescheduleNotice?.past,true);
+    await assert.rejects(act(eva,"copy",{},past.noticeId),/开课时间/);
+    const orphan=await createNotice(600);
+    await prisma.session.delete({where:{id:orphan.sessionId}});
+    await prisma.auditLog.create({data:{actorEmail:eva.email,module:"SCHEDULING",action:"SESSION_DELETED",entityType:"Session",entityId:orphan.sessionId}});
+    assert.equal((await reconcileNotices()).invalidated,2);
+    assert.equal((await get(orphan.noticeId)).status,"READY_TO_SEND");
+    assert.equal((await reconcileNotices(true)).invalidated,2);
+    assert.equal((await reconcileNotices(true)).invalidated,0);
+    assert.equal(await prisma.auditLog.count({where:{entityId:orphan.noticeId,action:"INVALIDATE_RESCHEDULE_NOTICE"}}),1);
   } finally {
     await prisma.$disconnect();
   }

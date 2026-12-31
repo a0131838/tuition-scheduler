@@ -16,13 +16,22 @@ type Task = {
   history: Array<{ action: string; actorName: string | null; actorEmail: string; actorRole: string | null; createdAt: string }>;
   automaticNotification: { status: string; total: number; counts: Record<string, number>; reviewNeeded?: boolean; scope?: string; note?: string };
   correction: { type: string; typeLabel: string; previousLines: string[]; currentLines: string[]; noReplacement: boolean; reason: string; originalSentAt: string | null; originalSentByName: string | null; originalGroupName: string | null; changedAt: string; changedByName: string | null } | null;
-  rescheduleNotice: { overdue: boolean; handoffDue: boolean; callDue: boolean; past: boolean; canWaivePlanning: boolean; isOwner: boolean; canTakeOver: boolean; peer: { id: string; name: string } | null } | null;
+  rescheduleNotice: { stale:boolean; reviewOnly:boolean; overdue: boolean; handoffDue: boolean; callDue: boolean; past: boolean; canWaivePlanning: boolean; isOwner: boolean; canTakeOver: boolean; peer: { id: string; name: string } | null } | null;
 };
 
 const statusLabels: Record<string, string> = {
   OPEN: "全部待处理", PENDING_REVIEW: "待审核反馈", READY_TO_SEND: "待发微信群", CLAIMED: "处理中",
   RETURNED: "已退回老师", ATTENTION: "待补发", COMPLETED: "已人工发送", WAITING_PARENT: "已发群 · 待接送人确认", WAIVED: "无需发送", SUPERSEDED: "已由新版替代 / Superseded", ALL: "全部记录",
 };
+const changeLabels: Record<string,string> = {
+  OPEN:"全部待处理", TO_SEND:"待发送", WAITING_PARENT:"待家长确认", EXCEPTIONS:"异常待核查",
+  COMPLETED:"已完成", WAIVED:"无需补发", AUTO_CLOSED:"已自动失效", ALL:"全部记录",
+};
+function changeStatus(row:Task){
+ if(row.rescheduleNotice?.reviewOnly||row.rescheduleNotice?.stale||row.rescheduleNotice?.past)return "异常待核查";
+ if(row.status==="INVALIDATED")return "已自动失效";
+ return changeLabels[row.status]||statusLabels[row.status]||row.status;
+}
 const kindLabels: Record<string, string> = {
   ALL: "全部类型", FEEDBACK: "课后反馈", COURSE_REMINDER_PARENT: "家长课程提醒",
   COURSE_REMINDER_TEACHER: "老师课程提醒", COURSE_CHANGE: "课程变更补发", MONTHLY_SCHEDULING: "下月排课确认",
@@ -46,10 +55,24 @@ export default function CommunicationCenterClient({ currentUser, initialKind, in
   const [homeworkSearch, setHomeworkSearch] = useState({ student: "", date: "" });
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
+  const [failure,setFailure]=useState<{id:string;reason:string}|null>(null);
+  const [saved,setSaved]=useState("");
+  const loadVersion=useRef(0);
+  function fail(row:Task,error:unknown){
+    const reason=error instanceof Error?error.message:"操作未成功，请刷新核对。";
+    setMessage("操作失败："+reason);
+    setFailure({id:row.id,reason});
+  }
+  useEffect(()=>{
+    if(!saved)return;
+    const timer=window.setTimeout(()=>setSaved(""),4000);
+    return ()=>window.clearTimeout(timer);
+  },[saved]);
   const [drafts, setDrafts] = useState<Record<string, { parentContent: string; group: string; note: string }>>({});
   const initialized = useRef(false);
 
   async function load(sync = false) {
+    const version=++loadVersion.current;
     setLoading(true); setMessage("");
     try {
       if (sync) {
@@ -57,7 +80,7 @@ export default function CommunicationCenterClient({ currentUser, initialKind, in
         const syncData = await syncRes.json();
         if (!syncRes.ok || syncData.ok === false) throw new Error(syncData.message || "同步失败");
       }
-      const query = new URLSearchParams({ status: focusTaskId ? "ALL" : status, kind, limit: "300" });
+      const query = new URLSearchParams({ status: focusTaskId ? (kind==="COURSE_CHANGE"?"OPEN":"ALL") : status, kind, limit: "300" });
       if (focusTaskId) query.set("taskId", focusTaskId);
       if (kind === "FEEDBACK") {
         if (homeworkSearch.student) query.set("homeworkStudent", homeworkSearch.student);
@@ -66,14 +89,15 @@ export default function CommunicationCenterClient({ currentUser, initialKind, in
       const res = await fetch("/api/admin/communications?" + query, { cache: "no-store" });
       const data = await res.json();
       if (!res.ok || data.ok === false) throw new Error(data.message || "加载失败");
+      if(version!==loadVersion.current)return;
       setRows(data.tasks || []); setKindSummary(data.kindSummary || {}); setStaff(data.staff || []);
       setDrafts((previous) => {
         const next = { ...previous };
         for (const row of data.tasks || []) next[row.id] = next[row.id] || { parentContent: row.feedback?.parentContent || row.feedback?.content || "", group: row.wechatGroupName || "", note: row.note || "" };
         return next;
       });
-    } catch (error: any) { setMessage(error?.message || "加载失败"); }
-    finally { setLoading(false); }
+    } catch (error: any) { if(version===loadVersion.current)setMessage("加载失败："+(error?.message || "请刷新")); }
+    finally { if(version===loadVersion.current)setLoading(false); }
   }
 
   useEffect(() => {
@@ -91,14 +115,22 @@ export default function CommunicationCenterClient({ currentUser, initialKind, in
   }, [kind, loading, status, focusTaskId]);
 
   async function act(row: Task, action: string, data: Record<string, unknown> = {}) {
-    setLoading(true); setMessage("");
+    ++loadVersion.current;setFailure(null);setSaved("");setLoading(true); setMessage("");
     try {
       const res = await fetch(`/api/admin/communications/${row.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, data: {...data, ...(["publish_feedback", "return_feedback"].includes(action) ? {expectedFeedbackUpdatedAt: row.feedback?.updatedAt} : {})} }) });
       const result = await res.json();
       if (!res.ok || result.ok === false) throw new Error(result.message || "操作失败");
-      await load(false);
-      setMessage(action === "manual_sent" ? "已记录微信群/微信人工发送。" : "操作已保存并记录日志。");
-    } catch (error: any) { setMessage(error?.message || "操作失败"); }
+      const closed=row.rescheduleNotice&&["WAIVED","COMPLETED"].includes(result.task?.status);
+      if(closed){
+        setSaved(action==="waive_planning"?"已标记无需补发，可在「无需补发」查看。":"已保存跟进结果。");
+        if(status==="OPEN"||focusTaskId)setRows(prev=>prev.filter(r=>r.id!==row.id));
+      }
+      if(closed&&focusTaskId){
+        setFocusTaskId(""); setStatus("OPEN");
+        const url=new URL(window.location.href);url.searchParams.delete("taskId");window.history.replaceState(null,"",url);
+      }else await load(false);
+      if(!closed)setMessage(action === "manual_sent" ? "已记录微信群/微信人工发送。" : "操作已保存并记录日志。");
+    } catch (error: any) { fail(row,error); }
     finally { setLoading(false); }
   }
 
@@ -110,7 +142,7 @@ export default function CommunicationCenterClient({ currentUser, initialKind, in
         if (!res.ok || data.ok === false || !data.task?.messageText) throw new Error(data.message || "当前通知不可复制");
         await navigator.clipboard.writeText(data.task.messageText);
         setMessage("已复制最新版，请到原家长群发送。");
-      } catch (error: any) { setMessage(error?.message || "复制失败"); }
+      } catch (error: any) { fail(row,error); }
       return;
     }
     await navigator.clipboard.writeText(row.messageText);
@@ -135,7 +167,7 @@ export default function CommunicationCenterClient({ currentUser, initialKind, in
       const data = await res.json();
       if (!res.ok || data.ok === false) throw new Error(data.message || "上传失败");
       await load(false); setMessage("发送截图已上传并记录日志。");
-    } catch (error: any) { setMessage(error?.message || "上传失败"); }
+    } catch (error: any) { fail(row,error); }
     finally { setLoading(false); }
   }
 
@@ -163,11 +195,11 @@ export default function CommunicationCenterClient({ currentUser, initialKind, in
       </section>
 
       <section style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        {kinds.map((item) => <button key={item} style={{ ...button, background: kind === item ? "#ea580c" : "#fff", color: kind === item ? "#fff" : "#0f172a", borderColor: kind === item ? "#ea580c" : "#cbd5e1" }} onClick={() => { setFocusTaskId(""); setKind(item); }}>{kindLabels[item]} ({kindSummary[item] || 0})</button>)}
+        {kinds.map((item) => <button key={item} style={{ ...button, background: kind === item ? "#ea580c" : "#fff", color: kind === item ? "#fff" : "#0f172a", borderColor: kind === item ? "#ea580c" : "#cbd5e1" }} onClick={() => { setFocusTaskId(""); setStatus("OPEN");setFailure(null);setKind(item); }}>{kindLabels[item]} ({kindSummary[item] || 0})</button>)}
       </section>
       <section style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         {focusTaskId ? <button style={button} onClick={() => setFocusTaskId("")}>查看全部改课通知</button> : null}
-        {statuses.map((item) => <button key={item} style={{ ...button, background: status === item ? "#0f172a" : "#fff", color: status === item ? "#fff" : "#0f172a" }} onClick={() => { setFocusTaskId(""); setStatus(item); }}>{statusLabels[item]}</button>)}
+        {(kind==="COURSE_CHANGE"?Object.keys(changeLabels):statuses).map((item) => <button key={item} style={{ ...button, background: status === item ? "#0f172a" : "#fff", color: status === item ? "#fff" : "#0f172a" }} onClick={() => { setFocusTaskId(""); setStatus(item); }}>{kind==="COURSE_CHANGE"?changeLabels[item]:statusLabels[item]}</button>)}
       </section>
       {kind === "FEEDBACK" ? <form style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }} onSubmit={event => {
         event.preventDefault();
@@ -182,6 +214,7 @@ export default function CommunicationCenterClient({ currentUser, initialKind, in
           setStudentSearch(""); setDateSearch(""); setHomeworkSearch({ student: "", date: "" });
         }}>清除搜索</button> : null}
       </form> : null}
+      {saved&&<div role="status" style={{position:"fixed",bottom:22,left:"50%",transform:"translateX(-50%)",background:"#166534",color:"white",padding:"12px 16px",borderRadius:8,zIndex:80}}>{saved}</div>}
       {message ? <div style={{ color: message.includes("失败") ? "#b91c1c" : "#166534", fontWeight: 700 }}>{message}</div> : null}
 
       <section style={{ display: "grid", gap: 12 }}>
@@ -191,7 +224,7 @@ export default function CommunicationCenterClient({ currentUser, initialKind, in
           const isFeedback = row.kind === "FEEDBACK";
           return <article key={row.id} style={{ padding: "16px 0", borderTop: `3px solid ${row.status === "ATTENTION" ? "#dc2626" : row.status === "PENDING_REVIEW" ? "#f59e0b" : "#cbd5e1"}`, display: "grid", gap: 12 }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-              <div><div style={{ color: "#9a3412", fontSize: 12, fontWeight: 850 }}>{kindLabels[row.kind] || row.kind} · {statusLabels[row.status] || row.status}</div><div style={{ fontWeight: 850, fontSize: 17, marginTop: 4 }}>{row.title}</div><div style={{ color: "#334155", fontSize: 13, fontWeight: 750, marginTop: 4 }}>{row.dateLabel || "课程日期待确认"}</div><div style={{ color: "#64748b", fontSize: 12, marginTop: 4 }}>负责人：{row.ownerName || "未领取"}</div><div style={{ color: row.automaticNotification.status === "FAILED" ? "#b91c1c" : "#475569", fontSize: 12, marginTop: 4 }}>自动提醒：{({ SENT: "已发送", PENDING: "待发送/待授权", PROCESSING: "发送中", FAILED: "发送失败", SKIPPED: "已失效", NOT_QUEUED: "未入队", NEEDS_REVIEW: "待核对 / Needs review" } as Record<string,string>)[row.automaticNotification.status] || row.automaticNotification.status} · 人工微信：{row.manualSentAt ? "已发送" : row.status === "WAIVED" ? "无需发送" : "待处理"}</div>{row.automaticNotification.note ? <div style={{color:"#64748b",fontSize:12,marginTop:4}}>{row.automaticNotification.note}</div> : null}</div>
+              <div><div style={{ color: "#9a3412", fontSize: 12, fontWeight: 850 }}>{kindLabels[row.kind] || row.kind} · {row.kind==="COURSE_CHANGE"?changeStatus(row):statusLabels[row.status]||row.status}</div><div style={{ fontWeight: 850, fontSize: 17, marginTop: 4 }}>{row.title}</div><div style={{ color: "#334155", fontSize: 13, fontWeight: 750, marginTop: 4 }}>{row.dateLabel || "课程日期待确认"}</div><div style={{ color: "#64748b", fontSize: 12, marginTop: 4 }}>负责人：{row.ownerName || "未领取"}</div><div style={{ color: row.automaticNotification.status === "FAILED" ? "#b91c1c" : "#475569", fontSize: 12, marginTop: 4 }}>自动提醒：{({ SENT: "已发送", PENDING: "待发送/待授权", PROCESSING: "发送中", FAILED: "发送失败", SKIPPED: "已失效", NOT_QUEUED: "未入队", NEEDS_REVIEW: "待核对 / Needs review" } as Record<string,string>)[row.automaticNotification.status] || row.automaticNotification.status} · 人工微信：{row.manualSentAt ? "已发送" : row.status === "WAIVED" ? "无需发送" : ["SUPERSEDED","INVALIDATED"].includes(row.status)?"已失效":row.status==="COMPLETED"?"已结束":"待处理"}</div>{row.automaticNotification.note ? <div style={{color:"#64748b",fontSize:12,marginTop:4}}>{row.automaticNotification.note}</div> : null}</div>
               {!row.rescheduleNotice ? <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
                 {row.ownerUserId !== currentUser.id && !row.manualSentAt ? <button style={button} onClick={() => act(row, "claim")}>领取任务</button> : null}
                 {!row.manualSentAt ? <select value={row.ownerUserId || ""} onChange={(event) => event.target.value && act(row, "transfer", { ownerUserId: event.target.value })} style={button}><option value="">转交给…</option>{staff.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select> : null}
@@ -235,7 +268,9 @@ export default function CommunicationCenterClient({ currentUser, initialKind, in
             </section> : null}
 
             {row.rescheduleNotice ? <div style={{ display: "grid", gap: 9 }}>
-              {row.status === "WAIVED" && <p>{row.note}</p>}
+              {failure?.id===row.id&&<div role="alert" style={{color:"#991b1b",background:"#fff1f2",padding:12,borderLeft:"4px solid #b91c1c"}}>操作未完成 · {failure.reason}</div>}
+              {row.rescheduleNotice.stale&&<strong>原课次不存在或时间不符，已暂停发送。请刷新核对。</strong>}
+              {["WAIVED","NOTICE_REVIEW","INVALIDATED","COMPLETED"].includes(row.status)&&row.note&& <p>{row.note}</p>}
               {row.rescheduleNotice.canWaivePlanning && <button style={button} disabled={loading} onClick={() => {
                 if (window.confirm("请确认：这次是内部排课调整，旧时间未通过家长群、私聊、电话或其他方式告知家长，家长也未按旧课表安排接送。确认后将关闭本条提醒。")) {
                   void act(row, "waive_planning", { oldTimeNotCommunicated: true });
@@ -244,13 +279,15 @@ export default function CommunicationCenterClient({ currentUser, initialKind, in
               {row.rescheduleNotice.overdue ? <strong style={{ color: "#b91c1c" }}>已超过 5 分钟，尚未登记发群。</strong> : null}
               {row.rescheduleNotice.handoffDue ? <p>已超过 10 分钟，另一位当班教务可接手。</p> : null}
               {row.rescheduleNotice.callDue ? <strong>请电话确认实际接送人。</strong> : null}
-              {row.status === "SUPERSEDED" ? <p>已有更新版本，请返回列表处理最新版。</p> : null}
-              {row.rescheduleNotice.past ? <p>已到开课时间，请核对实际到课并记录结果。</p> : null}
-              <pre style={{ whiteSpace: "pre-wrap", margin: 0, padding: 12, background: "#f8fafc", fontFamily: "inherit" }}>{row.messageText}</pre>
+              {row.status === "SUPERSEDED" ? <p>此版本已失效，请按最新课表核对。</p> : null}
+              {row.rescheduleNotice.past&&!row.rescheduleNotice.reviewOnly&&!row.rescheduleNotice.stale ? <p>已到开课时间，请核对实际到课并记录结果。</p> : null}
+              {["INVALIDATED","WAIVED","SUPERSEDED","COMPLETED"].includes(row.status)||row.rescheduleNotice.past&&!row.rescheduleNotice.reviewOnly
+                ? <details><summary>原通知记录（仅供核查，勿转发）</summary><pre style={{whiteSpace:"pre-wrap",fontFamily:"inherit"}}>{row.messageText}</pre></details>
+                : <pre style={{whiteSpace:"pre-wrap",margin:0,padding:12,background:"#f8fafc",fontFamily:"inherit"}}>{row.messageText}</pre>}
               {row.rescheduleNotice.canTakeOver ? <button style={primary} onClick={() => act(row, "claim")}>接手这条改课通知</button> : null}
-              {row.rescheduleNotice.isOwner && !["COMPLETED", "SUPERSEDED", "WAIVED"].includes(row.status) ? <>
+              {row.rescheduleNotice.isOwner && !["COMPLETED", "SUPERSEDED", "WAIVED", "INVALIDATED"].includes(row.status) ? <>
                 {row.rescheduleNotice.peer ? <button style={button} onClick={() => act(row, "transfer", { ownerUserId: row.rescheduleNotice?.peer?.id })}>转交 {row.rescheduleNotice.peer.name}</button> : null}
-                {!row.manualSentAt && !row.rescheduleNotice.past ? <>
+                {!row.manualSentAt && !row.rescheduleNotice.past && !row.rescheduleNotice.reviewOnly ? <>
                   <input value={draft.group} onChange={event => updateDraft(row.id, { group: event.target.value })} placeholder="原家长群名称" style={button} />
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     <button style={primary} onClick={() => copy(row)}>复制最新版文案</button>
@@ -262,7 +299,7 @@ export default function CommunicationCenterClient({ currentUser, initialKind, in
                 {row.status === "WAITING_PARENT" ? <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{[["GROUP", "家长群"], ["DIRECT", "私聊"], ["PHONE", "电话"]].map(([channel, label]) =>
                   <button key={channel} style={button} onClick={() => { const note = window.prompt("请填写接送人及对本次新时间的确认内容"); if (note?.trim()) void act(row, "parent_confirmed", { channel, note }); }}>{label}已确认</button>
                 )}</div> : null}
-                {row.rescheduleNotice.past ? <button style={button} onClick={() => { const note = window.prompt("请记录实际到课及家长跟进结果"); if (note?.trim()) void act(row, "resolve_exception", { note }); }}>记录异常处理结果</button> : null}
+                {row.rescheduleNotice.past||row.rescheduleNotice.reviewOnly ? <button style={button} onClick={() => { const note = window.prompt(row.rescheduleNotice?.reviewOnly?"请填写家长是否知悉取消或新安排、核实渠道与结果":"请记录实际到课及家长跟进结果"); if (note?.trim()) void act(row, "resolve_exception", { note }); }}>记录异常处理结果</button> : null}
               </> : null}
             </div> : (row.status === "READY_TO_SEND" || row.status === "CLAIMED" || row.status === "ATTENTION" || row.status === "COMPLETED") ? <div style={{ display: "grid", gap: 9 }}>
               <div style={{ fontWeight: 800 }}>微信群/微信人工转发 / Manual WeChat forwarding</div>

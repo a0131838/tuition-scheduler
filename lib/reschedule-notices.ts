@@ -1,3 +1,4 @@
+import {INVALID,REVIEW,NOTICE_PREFIX,deliveryCheck,noticeAudit,matchesTime} from "./reschedule-reconciliation";
 import { randomUUID } from "node:crypto";
 import type { ParentCommunicationTask, Prisma } from "@prisma/client";
 import { formatBusinessDateOnly, formatBusinessDateTime, formatBusinessTimeOnly } from "@/lib/date-only";
@@ -5,7 +6,7 @@ import { getVisibleSessionStudents } from "@/lib/session-students";
 import { prisma } from "@/lib/prisma";
 import { requireCommunicationWriteAccess } from "@/lib/communication-write-access";
 
-export const RESCHEDULE_NOTICE_PREFIX = "RESCHEDULE_NOTICE:";
+export const RESCHEDULE_NOTICE_PREFIX = NOTICE_PREFIX;
 export const RESCHEDULE_WAITING_PARENT = "WAITING_PARENT";
 const MINUTE = 60_000;
 const pair = ["Eva", "Emily"] as const;
@@ -14,7 +15,7 @@ export class StaleRescheduleError extends Error {}
 
 type Actor = { id: string; name: string | null; email?: string };
 type Times = { startAt: Date; endAt: Date };
-type NoticeData = { beforeStart: string; beforeEnd: string; afterStart: string; afterEnd: string; studentIds: string[]; beforeLine: string; afterLine: string };
+type NoticeData = { originalStart?:string; originalEnd?:string; beforeStart: string; beforeEnd: string; afterStart: string; afterEnd: string; studentIds: string[]; beforeLine: string; afterLine: string };
 type NoticeRow = Pick<ParentCommunicationTask, "taskKey" | "templateVariables" | "createdAt" | "manualSentAt" | "ownerUserId" | "status" | "claimedAt">;
 
 export function isRescheduleNotice(task: { taskKey: string }) {
@@ -52,11 +53,12 @@ export function noticeTiming(row: NoticeRow, now = new Date()) {
   const age = t - row.createdAt.getTime();
   const sent = row.manualSentAt?.getTime();
   const earlier = Math.min(Date.parse(data.beforeStart), Date.parse(data.afterStart));
-  const closed = ["COMPLETED", "SUPERSEDED", "WAIVED"].includes(row.status);
+  const closed = ["COMPLETED", "SUPERSEDED", "WAIVED", INVALID].includes(row.status);
+  const review=row.status===REVIEW;
   return {
-    overdue: !closed && !sent && t < Date.parse(data.afterStart) && age >= 5 * MINUTE,
-    handoffDue: !closed && !sent && !row.claimedAt && age >= 10 * MINUTE,
-    callDue: !closed && Date.parse(data.afterStart) > t && (earlier - t <= 120 * MINUTE ||
+    overdue: !closed && !review && !sent && t < Date.parse(data.afterStart) && age >= 5 * MINUTE,
+    handoffDue: !closed && !review && !sent && !row.claimedAt && age >= 10 * MINUTE,
+    callDue: !closed && !review && Date.parse(data.afterStart) > t && (earlier - t <= 120 * MINUTE ||
       Boolean(sent && t - sent >= 15 * MINUTE && formatBusinessDateOnly(now) === formatBusinessDateOnly(new Date(earlier)))),
     past: !closed && t >= Date.parse(data.afterStart),
     sendDueAt: new Date(row.createdAt.getTime() + 5 * MINUTE).toISOString(),
@@ -74,13 +76,14 @@ export async function getRescheduleDutyPair(db: Prisma.TransactionClient = prism
   });
 }
 
-export async function lockCurrentRescheduleNotice(tx: Prisma.TransactionClient, id: string, sessionId: string | null) {
+export async function lockCurrentRescheduleNotice(tx: Prisma.TransactionClient, id: string, sessionId: string | null, allowReview = false) {
   const schedule = sessionId ? (await tx.$queryRaw<Times[]>`SELECT "startAt","endAt" FROM "Session" WHERE id=${sessionId} FOR UPDATE`)[0] : null;
   await tx.$queryRaw`SELECT id FROM "ParentCommunicationTask" WHERE id=${id} FOR UPDATE`;
   const task = await tx.parentCommunicationTask.findUniqueOrThrow({ where: { id } });
   const data = noticeData(task);
-  if (!schedule || !data || task.supersededAt ||
-      schedule.startAt.toISOString() !== data.afterStart || schedule.endAt.toISOString() !== data.afterEnd) {
+  if(task.status===REVIEW&&allowReview&&data)return task;
+  if(task.status===INVALID)throw new Error("本通知已自动失效，请刷新，不需要再发送。");
+  if (!schedule || !data || task.supersededAt || !matchesTime(task,schedule)) {
     throw new Error("此通知已不是当前改课版本，请刷新后处理最新任务。");
   }
   return task;
@@ -110,7 +113,7 @@ function scheduleRange(start: Date, end: Date) {
 export async function updateSessionTimeWithNotice(tx: Prisma.TransactionClient, input: {
   sessionId: string; before: Times; after: Times & { classId?: string }; actor: Actor;
 }) {
-  const locked = await tx.$queryRaw<Times[]>`SELECT "startAt","endAt" FROM "Session" WHERE id=${input.sessionId} FOR UPDATE`;
+  const locked = await tx.$queryRaw<(Times&{classId:string})[]>`SELECT "startAt","endAt","classId" FROM "Session" WHERE id=${input.sessionId} FOR UPDATE`;
   const before = locked[0];
   if (!before || before.startAt.getTime() !== input.before.startAt.getTime() || before.endAt.getTime() !== input.before.endAt.getTime()) {
     throw new StaleRescheduleError("课程时间已被其他操作更新，请刷新后再改课。");
@@ -130,6 +133,8 @@ export async function updateSessionTimeWithNotice(tx: Prisma.TransactionClient, 
   const now = new Date();
   // Every true change invalidates the earlier version, including one already acknowledged.
   const previous = { sessionId: session.id, taskKey: { startsWith: RESCHEDULE_NOTICE_PREFIX }, supersededAt: null };
+  const prior=await tx.parentCommunicationTask.findMany({where:{...previous,status:{in:["READY_TO_SEND","CLAIMED","WAIVED"]}}});
+  const traced=prior.length?await deliveryCheck(tx,session.id):()=>true;
   await tx.parentCommunicationTask.updateMany({
     where: { ...previous, status: "WAIVED" }, data: { supersededAt: now },
   });
@@ -169,6 +174,15 @@ export async function updateSessionTimeWithNotice(tx: Prisma.TransactionClient, 
       afterStart: session.startAt.toISOString(), afterEnd: session.endAt.toISOString(),
       studentIds: family.students.map(s => s.id), beforeLine: line(before), afterLine: line(session),
     };
+    // Only carry an unsent chain through unchanged families and consecutive times.
+    const previousRows=prior.filter(r=>r.parentId===family.parentId&&r.wechatGroupName===family.group&&matchesTime(r,before));
+    const old=previousRows.length===1?noticeData(previousRows[0]):null;
+    if(old&&!traced(previousRows[0])&&Array.isArray(old.studentIds)&&old.studentIds.length===data.studentIds.length&&
+      old.studentIds.every(id=>data.studentIds.includes(id))&&old.afterLine===data.beforeLine&&before.classId===session.classId){
+      data.originalStart=old.originalStart??old.beforeStart;
+      data.originalEnd=old.originalEnd??old.beforeEnd;
+    }
+    const restored=data.originalStart===data.afterStart&&data.originalEnd===data.afterEnd;
     const messageText = [
       "【课程时间更正｜旧安排作废】 Class time updated",
       `学生 / Student: ${names}`,
@@ -184,9 +198,11 @@ export async function updateSessionTimeWithNotice(tx: Prisma.TransactionClient, 
       studentId: family.students[0].id, parentId: family.parentId, wechatGroupName: family.group,
       ownerUserId: owner?.id ?? null, ownerName: owner?.name ?? null,
       title: `${names} · 改课通知`, messageText, templateVariables: data,
+      ...(restored?{status:INVALID,completedAt:now,supersededAt:now,note:"已恢复原课时，未查到相关发送记录。"}:{}),
       createdAt: now, dueAt: new Date(now.getTime() + 5 * MINUTE),
     }, select: { id: true } });
-    ids.push(row.id);
+    if(restored)await noticeAudit(tx,{id:row.id,sessionId:session.id,status:"RESTORED",note:null},INVALID,"已恢复原课时，未查到相关发送记录。");
+    else ids.push(row.id);
   }
   return { session, noticeIds: ids };
 }
@@ -196,8 +212,8 @@ export async function getRescheduleInbox(actorId: string, now = new Date()) {
   const team = await getRescheduleDutyPair();
   if (!team.some(u => u.id === actorId)) return { mine: 0, overdue: 0, takeover: 0, waiting: 0, urgent: 0, firstTaskId: null };
   const rows = await prisma.parentCommunicationTask.findMany({
-    where: { taskKey: { startsWith: RESCHEDULE_NOTICE_PREFIX }, supersededAt: null,
-      status: { in: ["READY_TO_SEND", "CLAIMED", RESCHEDULE_WAITING_PARENT] },
+    where: { taskKey: { startsWith: RESCHEDULE_NOTICE_PREFIX },
+      AND:[{OR:[{status:REVIEW},{supersededAt:null,status:{in:["READY_TO_SEND","CLAIMED",RESCHEDULE_WAITING_PARENT]}}]}],
       OR: [{ ownerUserId: { in: team.map(u => u.id) } }, { ownerUserId: null }] },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     select: { taskKey: true, templateVariables: true, createdAt: true, manualSentAt: true, ownerUserId: true, status: true, claimedAt: true, id: true },
@@ -209,10 +225,11 @@ export async function getRescheduleInbox(actorId: string, now = new Date()) {
     if (!timing) continue;
     let score = 0;
     if (row.ownerUserId === actorId) {
-      if (row.manualSentAt) { waiting++; score = 1; }
+      if (row.status===REVIEW) { urgent++;score=4; }
+      else if (row.manualSentAt&&!timing.past) { waiting++; score = 1; }
       else if (!timing.past) { mine++; score = 2; }
       if (timing.overdue) { overdue++; score = 3; }
-      if (timing.past || (row.manualSentAt && timing.callDue)) { urgent++; score = 4; }
+      if (row.status!==REVIEW&&(timing.past || (row.manualSentAt && timing.callDue))) { urgent++; score = 4; }
     } else if (!row.manualSentAt && (!row.ownerUserId || timing.handoffDue)) {
       takeover++; score = 5;
     }

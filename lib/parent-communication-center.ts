@@ -1,3 +1,4 @@
+import {INVALID,REVIEW,matchesTime,reviewText,ACTIVE_NOTICES} from "./reschedule-reconciliation";
 import { formatFullFeedbackMessage } from "./feedback-communication-text";
 import {retryCommunicationNotification} from "./communication-notification-retry";
 import {communicationDeliveryEvidence} from "./communication-delivery-evidence";
@@ -23,7 +24,7 @@ export type CommunicationActor = {
   isObserver?: boolean;
 };
 
-const OPEN_STATUSES = ["PENDING_REVIEW", "READY_TO_SEND", "CLAIMED", "RETURNED", "ATTENTION", RESCHEDULE_WAITING_PARENT];
+const OPEN_STATUSES = [...ACTIVE_NOTICES,REVIEW];
 
 function fingerprint(value: string) {
   return crypto.createHash("sha256").update(value).digest("hex");
@@ -812,7 +813,22 @@ export async function listParentCommunicationTasks(input: { status?: string; kin
     where.status = input.status === "OPEN" ? { in: OPEN_STATUSES } : input.status;
   }
   if (input.kind && input.kind !== "ALL") where.kind = input.kind;
-  if (input.taskId) where.id = input.taskId;
+  if(input.kind==="COURSE_CHANGE"&&input.status==="AUTO_CLOSED"){
+    where.status={in:[INVALID,"SUPERSEDED"]};
+  }
+  if(input.kind==="COURSE_CHANGE"&&["EXCEPTIONS","TO_SEND","WAITING_PARENT","READY_TO_SEND"].includes(input.status??"")){
+    // Classify by lesson time before applying the page limit (dueAt is the dispatch deadline).
+    const notices=await prisma.parentCommunicationTask.findMany({where:{kind:"COURSE_CHANGE",taskKey:{startsWith:RESCHEDULE_NOTICE_PREFIX},status:{in:OPEN_STATUSES}},select:{id:true,taskKey:true,templateVariables:true,status:true}});
+    const now=Date.now();
+    const exceptionIds=notices.filter(r=>r.status===REVIEW||Date.parse(noticeData(r)?.afterStart??"")<=now).map(r=>r.id);
+    if(input.status==="EXCEPTIONS"){
+      where.status={in:OPEN_STATUSES};where.id={in:exceptionIds};
+    }else{
+      where.id={notIn:exceptionIds};
+      if(input.status==="TO_SEND")where.status={in:["READY_TO_SEND","CLAIMED","ATTENTION"]};
+    }
+  }
+  if (input.taskId) where.AND=[{id:input.taskId}];
   if (input.noticeQueue) where.taskKey = { startsWith: RESCHEDULE_NOTICE_PREFIX };
   if (input.homeworkStudent || input.homeworkDate) {
     where.kind = "FEEDBACK";
@@ -890,7 +906,8 @@ export async function listParentCommunicationTasks(input: { status?: string; kin
   return {
     tasks: rows.map((row) => {
       const session = row.sessionId ? sessionMap.get(row.sessionId) ?? null : null;
-      const taskDate = session?.startAt ?? row.dueAt;
+      const notice = noticeData(row);
+      const taskDate = notice?new Date(notice.afterStart):session?.startAt ?? row.dueAt;
       const feedback = row.feedbackId ? feedbackMap.get(row.feedbackId) ?? null : null;
       const sections = feedback ? parseParentFeedbackSections(feedback.classPerformance || feedback.content) : null;
       const missingSections = feedback ? getMissingParentFeedbackSections(feedback.parentContent || feedback.content) : [];
@@ -916,11 +933,14 @@ export async function listParentCommunicationTasks(input: { status?: string; kin
         changedByName: correctionAudit?.actorName || correctionAudit?.actorEmail || null,
         changeAction: correctionAudit?.action || null,
       } : null;
-      const notice = noticeData(row);
       const timing = noticeTiming(row);
+      const reviewOnly=row.status===REVIEW;
+      const stale=!!notice&&OPEN_STATUSES.includes(row.status)&&!reviewOnly&&(!matchesTime(row,session)||!!row.supersededAt||!!row.completedAt);
+      const blocked=reviewOnly||stale;
       const isOwner = isDuty && row.ownerUserId === input.actorId;
       return ({
       ...row,
+      ...(blocked?{title:row.title+" · "+(reviewOnly?"核实取消或变更，勿转发":"原版本失效，待核查"),messageText:reviewText}:{}),
       dateLabel: taskDate ? formatBusinessDateWithWeekday(taskDate) : null,
       shortDateLabel: taskDate ? formatBusinessDateWithWeekday(taskDate, { short: true }) : null,
       dueAt: row.dueAt?.toISOString() ?? null,
@@ -957,8 +977,10 @@ export async function listParentCommunicationTasks(input: { status?: string; kin
       automaticNotification: deliveryEvidence.get(row.id)!,
       correction,
       rescheduleNotice: notice && timing ? {
-        ...timing, isOwner, peer, canWaivePlanning: isOwner && canWaivePlanningNotice(row, sentSchedules),
-        canTakeOver: isDuty && !isOwner && !row.manualSentAt && OPEN_STATUSES.includes(row.status) && (!row.ownerUserId || timing.handoffDue),
+        ...timing, reviewOnly, stale, isOwner:isOwner&&!stale, peer,
+        ...(blocked?{overdue:false,handoffDue:false,callDue:false}:{}),
+        canWaivePlanning: !blocked&&isOwner && canWaivePlanningNotice(row, sentSchedules),
+        canTakeOver: !blocked && isDuty && !isOwner && !row.manualSentAt && OPEN_STATUSES.includes(row.status) && (!row.ownerUserId || timing.handoffDue),
         beforeStart: notice.beforeStart, afterStart: notice.afterStart,
       } : null,
     });}),
@@ -994,7 +1016,7 @@ async function updateCommunicationTaskAtomically(input: CommunicationUpdateInput
     if (!task) throw new Error("Communication task not found / 沟通任务不存在");
     const now = new Date(), data = input.data ?? {};
     if (isRescheduleNotice(task)) {
-      task = await lockCurrentRescheduleNotice(tx, task.id, task.sessionId);
+      task = await lockCurrentRescheduleNotice(tx, task.id, task.sessionId, ["transfer","resolve_exception"].includes(input.action));
       const team = await getRescheduleDutyPair(tx);
       if (!team.some(person => person.id === actor.id)) throw new Error("请由 Eva 或 Emily 处理改课通知。");
       if (input.action === "manual_sent" && task.manualSentAt) return task;
@@ -1002,6 +1024,7 @@ async function updateCommunicationTaskAtomically(input: CommunicationUpdateInput
       if (input.action === "waive_planning" && task.status === "WAIVED" && task.ownerUserId === actor.id && data.oldTimeNotCommunicated === true) return task;
       if (!OPEN_STATUSES.includes(task.status)) throw new Error("该通知已结束，请查看最新版本。");
       const timing = noticeTiming(task, now)!;
+      if(task.completedAt)throw new Error("该任务已有完成记录，请刷新后核查。");
       const peer = team.find(person => person.id !== actor.id);
       const owner = task.ownerUserId === actor.id;
       const note = String(data.note ?? "").trim().slice(0, 1000);
@@ -1036,7 +1059,8 @@ async function updateCommunicationTaskAtomically(input: CommunicationUpdateInput
         return save({ status: "COMPLETED", completedAt: now, note }, "CONFIRM_RESCHEDULE_PARENT", { channel, note, confirmedAt: now.toISOString() });
       }
       if (input.action === "resolve_exception") {
-        if (!timing.past || !note) throw new Error("只有已到开课时间的任务可记录异常结果，且须填写跟进情况。");
+        if (task.status===REVIEW&&!note)throw new Error("请填写家长沟通及核查结果。");
+        if (task.status!==REVIEW&&(!timing.past || !note)) throw new Error("只有已到开课时间的任务可记录异常结果，且须填写跟进情况。");
         return save({ status: "COMPLETED", completedAt: now, note }, "RESOLVE_RESCHEDULE_NOTICE_EXCEPTION", { note });
       }
       if (timing.past) throw new Error("已到开课时间，请记录实际到课或家长跟进情况。");
@@ -1234,6 +1258,7 @@ export function communicationTaskStatusLabel(status: string) {
     ATTENTION: "需更正 / Correction",
     WAITING_PARENT: "已发群，待接送人确认 / Awaiting parent confirmation",
     COMPLETED: "已人工发送 / Sent manually",
+    NOTICE_REVIEW:"待核查 / Review required", INVALIDATED:"已自动失效 / Invalidated",
     WAIVED: "无需发送 / Waived",
     SUPERSEDED: "已由新版替代 / Superseded",
   } as Record<string, string>)[status] || status;

@@ -1,5 +1,12 @@
 # RELEASE BOARD
 
+## 2026-12-31-r545
+
+- Release ID: `2026-12-31-r545`
+- Retire orphan reschedule notices, preserve evidence for follow-up, add exception and history views, and schedule daily reconciliation. No WeChat client release.
+- Verification: build, isolated PostgreSQL lifecycle, browser and staff API tests, regression suite. Rollback point `8281520a`.
+- See `docs/tasks/TASK-20261231-reschedule-lifecycle.md`.
+
 ## 2026-12-30-r544
 
 - Release ID: `2026-12-30-r544`
