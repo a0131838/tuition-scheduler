@@ -10,7 +10,9 @@ import {
   parseMonth,
   resolveSessionStudentsForMonthlySchedule,
   scheduleTotals,
+  teacherScheduleTotals,
 } from "./_lib";
+import TeacherSummary from "./TeacherSummary";
 import ClassTypeBadge from "@/app/_components/ClassTypeBadge";
 import { getMonthlySchedulingCampaign } from "@/lib/monthly-scheduling";
 
@@ -20,7 +22,7 @@ type CalendarItem = {
   id: string;
   startAt: Date;
   endAt: Date;
-  teacherName: string;
+  teacher: { id: string; name: string };
   courseText: string;
   capacity: number;
   placeText: string;
@@ -63,7 +65,6 @@ export default async function MonthlyScheduleReportPage({
   const calendarDays = buildCalendarDays(monthDate);
 
   const itemsByDay = new Map<string, CalendarItem[]>();
-  const teacherSet = new Set<string>();
   const studentSet = new Set<string>();
 
   for (const s of sessions) {
@@ -71,10 +72,8 @@ export default async function MonthlyScheduleReportPage({
     if (resolved.hidden) continue;
 
     const dateKey = fmtYMD(new Date(s.startAt));
-    const teacherName = s.teacher?.name ?? s.class.teacher.name;
     const students = resolved.students;
 
-    teacherSet.add(teacherName);
     for (const studentName of students) studentSet.add(studentName);
 
     const courseText = [s.class.course.name, s.class.subject?.name, s.class.level?.name].filter(Boolean).join(" / ");
@@ -82,7 +81,7 @@ export default async function MonthlyScheduleReportPage({
       id: s.id,
       startAt: s.startAt,
       endAt: s.endAt,
-      teacherName,
+      teacher: s.teacher ?? s.class.teacher,
       courseText,
       capacity: s.class.capacity,
       placeText: `${s.class.campus.name}${s.class.room ? ` / ${s.class.room.name}` : ""}`,
@@ -94,7 +93,11 @@ export default async function MonthlyScheduleReportPage({
     itemsByDay.get(dateKey)!.push(item);
   }
 
-  const totals = scheduleTotals(Array.from(itemsByDay.values()).flat());
+  const visible = Array.from(itemsByDay.values()).flat();
+  const totals = scheduleTotals(visible);
+  const teacherRows = teacherScheduleTotals(visible);
+  const scheduledIds = new Set(teacherRows.map((row) => row.id));
+  const withoutSessions = teachers.filter((t) => (!teacherId || t.id === teacherId) && !scheduledIds.has(t.id));
   const hoursLabel = choose(lang, "Total hours", "总小时数");
   const baseParams = new URLSearchParams();
   baseParams.set("month", month);
@@ -153,7 +156,7 @@ export default async function MonthlyScheduleReportPage({
           </div>
           <div style={{ border: "1px solid #bfdbfe", borderRadius: 12, background: "#fff", padding: 12 }}>
             <div style={{ fontSize: 12, color: "#64748b" }}>{choose(lang, "Teachers", "老师数")}</div>
-            <div style={{ fontSize: 28, fontWeight: 800 }}>{teacherSet.size}</div>
+            <div style={{ fontSize: 28, fontWeight: 800 }}>{teacherRows.length}</div>
           </div>
           <div style={{ border: "1px solid #bfdbfe", borderRadius: 12, background: "#fff", padding: 12 }}>
             <div style={{ fontSize: 12, color: "#64748b" }}>{choose(lang, "Students", "学生数")}</div>
@@ -186,6 +189,7 @@ export default async function MonthlyScheduleReportPage({
         }}
       >
         <a href="#monthly-schedule-filters">{choose(lang, "Filters", "筛选")}</a>
+        <a href="#monthly-teacher-summary">{choose(lang, "By teacher", "按老师汇总")}</a>
         <a href="#monthly-schedule-calendar">{choose(lang, "Calendar", "月历")}</a>
       </div>
 
@@ -235,9 +239,18 @@ export default async function MonthlyScheduleReportPage({
 
       <div style={{ marginBottom: 12, color: "#444" }}>
         {choose(lang, "Sessions", "课次数")}: <b>{totals.count}</b> | {hoursLabel}: <b>{totals.hours}</b> |{" "}
-        {choose(lang, "Teachers", "老师数")}: <b>{teacherSet.size}</b> |{" "}
+        {choose(lang, "Teachers", "老师数")}: <b>{teacherRows.length}</b> |{" "}
         {choose(lang, "Students", "学生数")}: <b>{studentSet.size}</b>
       </div>
+
+      <TeacherSummary
+        lang={lang}
+        month={month}
+        params={baseParams}
+        rows={teacherRows}
+        totals={totals}
+        withoutSessions={withoutSessions}
+      />
 
       <table id="monthly-schedule-calendar" cellPadding={6} style={{ borderCollapse: "collapse", width: "100%", scrollMarginTop: 96 }}>
         <thead>
@@ -296,7 +309,7 @@ export default async function MonthlyScheduleReportPage({
                           <div style={{ fontWeight: 700 }}>
                             {fmtHHMM(new Date(it.startAt))}-{fmtHHMM(new Date(it.endAt))}
                           </div>
-                          <div>{it.teacherName}</div>
+                          <div>{it.teacher.name}</div>
                           <div style={{ color: "#444", display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                             <ClassTypeBadge capacity={it.capacity} compact />
                             <span>{it.courseText}</span>
@@ -331,7 +344,7 @@ export default async function MonthlyScheduleReportPage({
                                 <div style={{ fontWeight: 700 }}>
                                   {fmtHHMM(new Date(it.startAt))}-{fmtHHMM(new Date(it.endAt))}
                                 </div>
-                                <div>{it.teacherName}</div>
+                                <div>{it.teacher.name}</div>
                                 <div style={{ color: "#444", display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                                   <ClassTypeBadge capacity={it.capacity} compact />
                                   <span>{it.courseText}</span>

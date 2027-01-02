@@ -1,5 +1,12 @@
 # RELEASE BOARD
 
+## 2027-01-02-r547
+
+- Release ID: `2027-01-02-r547`
+- Add a teacher summary to the monthly schedule with session counts, scheduled hours, calendar links and a collapsed list of teachers without sessions.
+- Local verification included the Next production build, 185 backend tests, 5 schedule tests and multilingual render checks. Rollback point `28ff0d7a`.
+- See `docs/tasks/TASK-20270102-monthly-teacher-summary.md`.
+
 ## 2027-01-02-r546
 
 - Release ID: `2027-01-02-r546`

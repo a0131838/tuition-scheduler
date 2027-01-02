@@ -91,6 +91,25 @@ export function scheduleTotals(items: readonly { startAt: Date; endAt: Date }[])
   return { count: items.length, hours: Number((durationMs / 3_600_000).toFixed(2)) };
 }
 
+type TeacherLesson = {
+  teacher: { id: string; name: string };
+  startAt: Date;
+  endAt: Date;
+};
+
+export function teacherScheduleTotals(visible: readonly TeacherLesson[]) {
+  const groups = new Map<string, TeacherLesson[]>();
+  for (const lesson of visible) {
+    const group = groups.get(lesson.teacher.id);
+    if (group) group.push(lesson);
+    else groups.set(lesson.teacher.id, [lesson]);
+  }
+  return Array.from(groups.values(), (lessons) => ({
+    ...lessons[0].teacher,
+    ...scheduleTotals(lessons),
+  })).sort((a, b) => b.hours - a.hours || b.count - a.count || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
 export function csvEscape(v: unknown) {
   const s = String(v ?? "");
   if (/[",\n]/.test(s)) return `"${s.replace(/"/g, "\"\"")}"`;
