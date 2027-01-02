@@ -9,6 +9,7 @@ import {
   monthKey,
   parseMonth,
   resolveSessionStudentsForMonthlySchedule,
+  scheduleTotals,
 } from "./_lib";
 import ClassTypeBadge from "@/app/_components/ClassTypeBadge";
 import { getMonthlySchedulingCampaign } from "@/lib/monthly-scheduling";
@@ -64,7 +65,6 @@ export default async function MonthlyScheduleReportPage({
   const itemsByDay = new Map<string, CalendarItem[]>();
   const teacherSet = new Set<string>();
   const studentSet = new Set<string>();
-  let visibleSessionCount = 0;
 
   for (const s of sessions) {
     const resolved = resolveSessionStudentsForMonthlySchedule(s);
@@ -74,7 +74,6 @@ export default async function MonthlyScheduleReportPage({
     const teacherName = s.teacher?.name ?? s.class.teacher.name;
     const students = resolved.students;
 
-    visibleSessionCount += 1;
     teacherSet.add(teacherName);
     for (const studentName of students) studentSet.add(studentName);
 
@@ -95,6 +94,8 @@ export default async function MonthlyScheduleReportPage({
     itemsByDay.get(dateKey)!.push(item);
   }
 
+  const totals = scheduleTotals(Array.from(itemsByDay.values()).flat());
+  const hoursLabel = choose(lang, "Total hours", "总小时数");
   const baseParams = new URLSearchParams();
   baseParams.set("month", month);
   if (teacherId) baseParams.set("teacherId", teacherId);
@@ -135,7 +136,11 @@ export default async function MonthlyScheduleReportPage({
         <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit,minmax(160px,1fr))" }}>
           <div style={{ border: "1px solid #bfdbfe", borderRadius: 12, background: "#fff", padding: 12 }}>
             <div style={{ fontSize: 12, color: "#64748b" }}>{choose(lang, "Sessions", "课次数")}</div>
-            <div style={{ fontSize: 28, fontWeight: 800 }}>{visibleSessionCount}</div>
+            <div style={{ fontSize: 28, fontWeight: 800 }}>{totals.count}</div>
+            <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid #dbeafe", fontSize: 12, color: "#475569" }}>
+              {hoursLabel}
+            </div>
+            <div style={{ fontSize: 26, fontWeight: 800, color: "#1d4ed8" }}>{totals.hours}</div>
           </div>
           <div style={{ border: "1px solid #f6c77a", borderRadius: 12, background: "#fffaf0", padding: 12 }}>
             <div style={{ fontSize: 12, color: "#7c4a05" }}>{choose(lang, "Confirmed demand not scheduled", "已确认但未排课")}</div>
@@ -229,7 +234,8 @@ export default async function MonthlyScheduleReportPage({
       </div>
 
       <div style={{ marginBottom: 12, color: "#444" }}>
-        {choose(lang, "Sessions", "课次数")}: <b>{visibleSessionCount}</b> | {choose(lang, "Teachers", "老师数")}: <b>{teacherSet.size}</b> |{" "}
+        {choose(lang, "Sessions", "课次数")}: <b>{totals.count}</b> | {hoursLabel}: <b>{totals.hours}</b> |{" "}
+        {choose(lang, "Teachers", "老师数")}: <b>{teacherSet.size}</b> |{" "}
         {choose(lang, "Students", "学生数")}: <b>{studentSet.size}</b>
       </div>
 
@@ -262,10 +268,13 @@ export default async function MonthlyScheduleReportPage({
                       background: d.inMonth ? "#fff" : "#fafafa",
                     }}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 4, justifyContent: "space-between", marginBottom: 6 }}>
                       <b style={{ color: d.inMonth ? "#222" : "#aaa" }}>{d.date.getDate()}</b>
                       <span style={{ fontSize: 12, color: "#666" }}>
                         {dayItems.length} {choose(lang, "Sessions", "课次")}
+                        {dayItems.length > 0 && (
+                          <span style={{ whiteSpace: "nowrap" }}> · {scheduleTotals(dayItems).hours}{lang === "ZH" ? " 小时" : "h"}</span>
+                        )}
                       </span>
                     </div>
                     <div style={{ display: "grid", gap: 6 }}>

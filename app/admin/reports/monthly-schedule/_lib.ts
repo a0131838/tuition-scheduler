@@ -81,6 +81,16 @@ export function choose(lang: Lang, en: string, zh: string) {
   return `${en} / ${zh}`;
 }
 
+// Pass only the sessions displayed in the calendar. Sum before rounding, including collapsed items.
+export function scheduleTotals(items: readonly { startAt: Date; endAt: Date }[]) {
+  let durationMs = 0;
+  for (const { startAt, endAt } of items) {
+    const elapsed = endAt.getTime() - startAt.getTime();
+    if (elapsed > 0) durationMs += elapsed;
+  }
+  return { count: items.length, hours: Number((durationMs / 3_600_000).toFixed(2)) };
+}
+
 export function csvEscape(v: unknown) {
   const s = String(v ?? "");
   if (/[",\n]/.test(s)) return `"${s.replace(/"/g, "\"\"")}"`;

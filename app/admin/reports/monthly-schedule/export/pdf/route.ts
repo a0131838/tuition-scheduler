@@ -3,7 +3,7 @@ import { PassThrough } from "stream";
 import { setPdfFont } from "@/lib/pdf-font";
 import { getLang } from "@/lib/i18n";
 import { requireAdmin } from "@/lib/auth";
-import { choose, fmtHHMM, fmtYMD, loadMonthlyScheduleData, resolveSessionStudentsForMonthlySchedule, safeName } from "../../_lib";
+import { choose, fmtHHMM, fmtYMD, loadMonthlyScheduleData, resolveSessionStudentsForMonthlySchedule, safeName, scheduleTotals } from "../../_lib";
 
 type PDFDoc = InstanceType<typeof PDFDocument>;
 
@@ -32,7 +32,6 @@ export async function GET(req: Request) {
   doc.fontSize(10).text(`${choose(lang, "Month", "\u6708\u4efd")}: ${month}`);
 
   const sessionsByDay = new Map<string, typeof data.sessions>();
-  let visibleSessionCount = 0;
   for (const s of data.sessions) {
     const resolved = resolveSessionStudentsForMonthlySchedule(s);
     if (resolved.hidden) continue;
@@ -40,9 +39,9 @@ export async function GET(req: Request) {
     const list = sessionsByDay.get(key) ?? [];
     list.push(s);
     sessionsByDay.set(key, list);
-    visibleSessionCount += 1;
   }
-  doc.text(`${choose(lang, "Total Sessions", "\u603b\u8bfe\u6b21\u6570")}: ${visibleSessionCount}`);
+  const totals = scheduleTotals(Array.from(sessionsByDay.values()).flat());
+  doc.text(`${choose(lang, "Total Sessions", "\u603b\u8bfe\u6b21\u6570")}: ${totals.count}    ${choose(lang, "Total hours", "总小时数")}: ${totals.hours}`);
   doc.moveDown(0.5);
   const keys = Array.from(sessionsByDay.keys()).sort();
   if (keys.length === 0) {

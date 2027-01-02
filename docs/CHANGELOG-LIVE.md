@@ -1,5 +1,12 @@
 # CHANGELOG LIVE
 
+## 2027-01-02-r546
+
+- Release ID: `2027-01-02-r546`
+- Show scheduled hours with visible session counts on the monthly calendar, filtered summary and PDF. Include collapsed sessions, count a group once and exclude hidden sessions.
+- Verification passed on local production build, 185 backend tests, 3 duration tests, multilingual fixture renders and PDF extraction. Rollback point `948d23fd`.
+- See `docs/tasks/TASK-20270102-monthly-schedule-hours.md`.
+
 ## 2026-12-31-r545
 
 - Release ID: `2026-12-31-r545`
